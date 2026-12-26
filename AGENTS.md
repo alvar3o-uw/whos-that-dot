@@ -5,10 +5,10 @@ Instructions for coding agents in this repo. Only the exact commands and the got
 ## Commands
 
 - **Everything:** `./check` (secret scan, lint, build, tests). One `PASS` or `FAIL` line per gate. Run it before each commit.
-- **Lint:** (not set up yet)
-- **Build:** (not set up yet)
-- **Tests:** (not set up yet)
-- **Run locally:** (not set up yet)
+- **Lint:** `uv run --locked ruff check && uv run --locked ruff format --check`
+- **Build:** `uv lock --check && uv build`
+- **Tests:** `uv run --locked pytest`
+- **Run locally:** `uv run whos-that-dot --help`
 
 ## Gotchas
 

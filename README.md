@@ -16,3 +16,13 @@ Just started. The first version will have:
 ## Data
 
 Player tracking data comes from NBA.com. This is a student project, not affiliated with or endorsed by the NBA.
+
+## Run locally
+
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
+
+```sh
+uv sync
+uv run whos-that-dot --help
+./check
+```
