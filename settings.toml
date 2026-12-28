@@ -10,7 +10,6 @@ training_games = 60
 middle_first = 2026-03-21
 middle_last = 2026-04-01
 middle_games = 20
-
 moments_per_second = 5
 longest_gap_seconds = 1.2
 
@@ -18,9 +17,10 @@ longest_gap_seconds = 1.2
 clip_seconds = 9
 clips_per_score = 10
 minimum_share_seen = 0.6
-
+training_step_seconds = 3 # Training clips may overlap
 players = 100
-steps = 1000 # Short initial run for tuning
-batch_size = 64 # Modest memory use
-network_size = 128 # Starting hidden width
+steps = 8000 # About a minute on an Apple GPU
+batch_size = 512
+network_size = 64 # About 78,000 weights
+learning_rate = 0.002
 random_start = 42 # Fixed seed for repeatable trials
