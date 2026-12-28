@@ -1,9 +1,12 @@
 import re
 import shutil
+import ssl
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+
+import certifi
 
 from . import stamp
 
@@ -28,7 +31,9 @@ def fetch(url, part):
     if offset:
         request.add_header("Range", f"bytes={offset}-")
     try:
-        with build_opener(Redirect).open(request, timeout=60) as response:
+        context = ssl.create_default_context(cafile=certifi.where())
+        opener = build_opener(Redirect, HTTPSHandler(context=context))
+        with opener.open(request, timeout=60) as response:
             if response.status == 206:
                 interval = response.headers.get("Content-Range", "")
                 if not re.fullmatch(rf"bytes {offset}-\d+/(\d+|\*)", interval):
