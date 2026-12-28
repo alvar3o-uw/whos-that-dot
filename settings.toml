@@ -1,0 +1,25 @@
+[download]
+url = "https://downloads.neilball.org/NBA-2025-26-Available-Tracking.zip"
+size = 5170096251
+sha256 = "2450b2fafb66698b39a89592c6ac3767c7ba0c3e4581b1a65042041e0f7ea0b0"
+
+[clean]
+training_first = 2026-01-19
+training_last = 2026-03-20
+training_games = 60
+middle_first = 2026-03-21
+middle_last = 2026-04-01
+middle_games = 20
+
+[clips]
+clip_seconds = 9
+moments_per_second = 5
+clips_per_score = 10
+minimum_share_seen = 0.6
+
+[train]
+players = 100
+steps = 1000 # Short initial run for tuning
+batch_size = 64 # Modest memory use
+network_size = 128 # Starting hidden width
+random_start = 42 # Fixed seed for repeatable trials
