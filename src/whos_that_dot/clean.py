@@ -12,6 +12,9 @@ from zipfile import BadZipFile, ZipFile
 
 from . import piles, stamp
 
+MAX_PLAYERS = 100
+MAX_MOMENTS = 200_000
+
 RAW = Path("data/raw")
 ZIP = RAW / "archive.zip"
 CLEAN = Path("data/clean")
@@ -174,9 +177,16 @@ def arrays(periods, steps):
         for _, _, lineup in slots.values():
             for player, (team, _) in lineup.items():
                 teams[player] = team
+        if len(teams) > MAX_PLAYERS or length > MAX_MOMENTS:
+            raise ValueError("too many players or moments")
     if not teams:
         raise ValueError("no on-court players")
     index = {player: i for i, player in enumerate(sorted(teams))}
+    try:
+        player_ids = np.array(list(index), dtype=np.int64)
+        team_ids = np.array([teams[i] for i in index], dtype=np.int64)
+    except OverflowError:
+        raise ValueError("ID too large for a player or team") from None
     period = np.empty(length, dtype=np.int32)
     clock = np.full(length, np.nan, dtype=np.float32)
     ball = np.full((length, 2), np.nan, dtype=np.float32)
@@ -196,13 +206,24 @@ def arrays(periods, steps):
                     players[index[player], t] = coords
         offset += size
     interpolate(clock[:, None], period, steps)
+    running = (period[1:] == period[:-1]) & (clock[1:] < clock[:-1])
+    appeared = np.zeros(len(index), dtype=bool)
+    offset = 0
+    for slots in periods.values():
+        for slot, (_, _, lineup) in slots.items():
+            t = offset + slot
+            if t and running[t - 1]:
+                for player in lineup:
+                    appeared[index[player]] = True
+        offset += max(slots) + 1
     return {
+        "appeared": appeared,
         "period": period,
         "clock": clock,
         "ball": ball,
         "ball_seen": interpolate(ball, period, steps),
-        "player_ids": list(index),
-        "team_ids": [teams[i] for i in index],
+        "player_ids": player_ids,
+        "team_ids": team_ids,
         "players": players,
         "players_seen": np.stack(
             [interpolate(track, period, steps) for track in players]
@@ -259,11 +280,7 @@ def traded(report, config):
     for name in ("training", "middle"):
         for number in report[name]["saved"]:
             with np.load(CLEAN / f"{number}.npz") as data:
-                clock = data["clock"]
-                period = data["period"]
-                running = (period[1:] == period[:-1]) & (clock[1:] < clock[:-1])
-                positions = data["players"][:, 1:, 0]
-                played = (np.isfinite(positions) & running).any(axis=1)
+                played = data["appeared"]
                 for player, team in zip(
                     data["player_ids"][played], data["team_ids"][played]
                 ):
