@@ -5,6 +5,7 @@ description = "Identify NBA players from player and ball trajectories."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "certifi>=2026.11.20",
     "numpy>=2.5.5",
     "torch>=2.16.0",
 ]

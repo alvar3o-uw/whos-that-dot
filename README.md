@@ -26,3 +26,14 @@ uv sync
 uv run whos-that-dot --help
 ./check
 ```
+
+To go from the raw data to a first rough score, run these in order:
+
+```sh
+uv run whos-that-dot download  # about 5.2 GB, picks up where it stopped
+uv run whos-that-dot clean     # saves up to 80 games as simple files
+uv run whos-that-dot train     # trains a tiny network, about a minute on a Mac's GPU
+uv run whos-that-dot score     # prints how often it names the right player
+```
+
+The choices behind each step, like the dates and clip length, are in `settings.toml`. If one changes, the next command stops and says which step to run again.

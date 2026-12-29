@@ -20,7 +20,14 @@ lint() {
   uv run --locked ruff check && uv run --locked ruff format --check
 }
 
+data() {
+  local tracked
+  tracked=$(git ls-files -- data/ runs/) || return 1
+  [ -z "$tracked" ]
+}
+
 gate secrets gitleaks git --redact --no-banner .
+gate data data
 gate lint lint
 gate build bash -c "uv lock --check && uv build"
 gate tests uv run --locked pytest
