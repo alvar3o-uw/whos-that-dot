@@ -41,6 +41,14 @@ def made_up_game(tracks, moments=600):
     }
 
 
+def wander(radius, shift=0, moments=600):
+    """Roam the same area as everyone else, turning small circles of this radius."""
+    t = np.arange(moments)
+    middle = [10 + 8 * np.sin((t + shift) / 50), 8 * np.cos((t + shift) / 70)]
+    turn = [radius * np.cos(t / 2), radius * np.sin(t / 2)]
+    return (np.array(middle) + turn).T
+
+
 @pytest.fixture
 def cleaned(tmp_path, monkeypatch):
     """Save made-up games as `clean` would leave them, in an empty folder."""

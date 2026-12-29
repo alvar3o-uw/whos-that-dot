@@ -4,19 +4,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import made_up_game
+from conftest import made_up_game, wander
 
 from whos_that_dot import stamp
-
-T = np.arange(600)
-
-
-def wander(radius, shift=0):
-    """Roam the same area as everyone else, turning small circles of this radius."""
-    middle = [10 + 8 * np.sin((T + shift) / 50), 8 * np.cos((T + shift) / 70)]
-    turn = [radius * np.cos(T / 2), radius * np.sin(T / 2)]
-    return (np.array(middle) + turn).T
-
 
 CALM, CIRCLING = wander(0), wander(2)
 
