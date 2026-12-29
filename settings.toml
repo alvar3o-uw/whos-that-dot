@@ -26,6 +26,6 @@ headline_players = 100 # The most used of them, for the main score
 square_feet = [3, 5, 8] # Sizes the spots-only rival tries
 steps = 8000 # About a minute on an Apple GPU
 batch_size = 512
-network_size = 64 # About 78,000 weights
+network_size = 64 # About 97,000 weights with 247 players
 learning_rate = 0.002
 random_start = 42 # Fixed seed for repeatable trials
