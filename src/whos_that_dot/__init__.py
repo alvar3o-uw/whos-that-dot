@@ -14,9 +14,9 @@ def main() -> None:
     commands.add_parser("clean", help="Save selected tracking games").set_defaults(
         run=clean.run
     )
-    commands.add_parser("train", help="Train a tiny network").set_defaults(
-        run=lambda: run_with_pytorch("train")
-    )
+    train = commands.add_parser("train", help="Train a version of the network")
+    train.add_argument("--version", help="A name from [versions] in settings.toml")
+    train.set_defaults(run=lambda: run_with_pytorch("train", args.version))
     commands.add_parser("score", help="Score the newest training run").set_defaults(
         run=lambda: run_with_pytorch("score")
     )
@@ -30,6 +30,6 @@ def main() -> None:
         sys.exit(" ".join(str(error).splitlines()))
 
 
-def run_with_pytorch(command):
+def run_with_pytorch(command, *options):
     """Load PyTorch only for the commands that need it."""
-    import_module(f".{command}", __package__).run()
+    import_module(f".{command}", __package__).run(*options)

@@ -28,9 +28,23 @@ headline_players = 2
 square_feet = [3, 5, 8]
 steps = 60
 batch_size = 32
-network_size = 8
 learning_rate = 0.01
 random_start = 1
+list_clip_seconds = 9
+every_game = 1
+design = "transformer"
+width = 12
+layers = 1
+nudge = false
+[versions.shorter]
+clip_seconds = 6
+clips_per_score = 15
+[versions.half]
+every_game = 2
+[versions.nudged]
+nudge = true
+[versions.old-design]
+design = "convolution"
 """
 
 
