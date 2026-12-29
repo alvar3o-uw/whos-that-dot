@@ -56,3 +56,8 @@ nudge = false
 [versions.bigger]
 width = 240
 layers = 4
+
+[versions.longer] # The best so far, bigger, with twice the steps
+width = 240
+layers = 4
+steps = 12000
