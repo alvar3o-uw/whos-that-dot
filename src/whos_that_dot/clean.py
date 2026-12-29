@@ -195,14 +195,21 @@ def run():
         or not 0 <= config["longest_gap_seconds"] < float("inf")
     ):
         raise ValueError("Invalid clean sampling rate or gap")
+    if (
+        config["training_first"] <= config["middle_last"]
+        and config["middle_first"] <= config["training_last"]
+    ):
+        raise ValueError("Training and middle dates overlap")
     try:
         ranges = dict(choose(config))
     except BadZipFile:
         raise ValueError("Invalid archive.zip") from None
     games = [game for group in ranges.values() for game in group]
+    chosen = {number for _, number, _ in games}
+    if len(chosen) != len(games):
+        raise ValueError("Duplicate game ID selected")
     CLEAN.mkdir(parents=True, exist_ok=True)
     (CLEAN / "stamp.json").unlink(missing_ok=True)
-    chosen = {number for _, number, _ in games}
     for path in CLEAN.glob("*.npz"):
         if path.stem not in chosen and path.is_file():
             path.unlink()

@@ -214,3 +214,29 @@ def test_change_during_clean(archive, monkeypatch, change):
     with pytest.raises(stamp.Stale, match="Run whos-that-dot clean$"):
         cleaner.run()
     assert not (CLEAN / "stamp.json").exists()
+
+
+@pytest.mark.parametrize(
+    "first,last,error",
+    [
+        ("2026-01-19", "2026-03-21", "overlap"),
+        ("2026-04-01", "2026-04-02", "overlap"),
+        ("2026-01-19", "2026-03-20", "duplicate"),
+    ],
+)
+def test_shared_games(archive, first, last, error):
+    config = SETTINGS.read_text().replace(
+        "training_first = 2026-01-19", f"training_first = {first}"
+    )
+    SETTINGS.write_text(
+        config.replace("training_last = 2026-03-20", f"training_last = {last}")
+    )
+    game(archive, first, LAST if error == "duplicate" else FIRST)
+    CLEAN.mkdir()
+    for name in ("stamp.json", "old.npz"):
+        (CLEAN / name).write_bytes(b"old")
+    assert error in clean(archive, 1).lower()
+    assert {p.name: p.read_bytes() for p in CLEAN.iterdir()} == {
+        "stamp.json": b"old",
+        "old.npz": b"old",
+    }
