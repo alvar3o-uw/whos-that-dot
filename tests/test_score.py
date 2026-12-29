@@ -94,3 +94,10 @@ def test_never_scores_stale_files(cleaned, change):
     assert output.endswith(f"Run whos-that-dot {step}\n")
     assert "%" not in output
     assert not (run / "score.json").exists()
+
+
+def test_ignores_unlisted_middle_game(cleaned):
+    _, game = cleaned([TRAINING, ("2026-03-21", TRAINING[1])])
+    call("train")
+    game.with_name("backup.npz").write_bytes(game.read_bytes())
+    assert "2 player-games" in call("score")

@@ -38,5 +38,8 @@ def test_download_settings_changed_during_request(tmp_path, monkeypatch):
 
 def test_write_used(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    stamp.write(tmp_path, "download", [], [], [], used={"size": 3})
+    Path("settings.toml").write_text("[download]\nsize = 3")
+    snapshot = stamp.start("download", [])
+    Path("settings.toml").write_text("[download]\nsize = 4")
+    stamp.write(tmp_path, snapshot, [])
     assert json.loads((tmp_path / "stamp.json").read_text())["settings"] == {"size": 3}

@@ -44,9 +44,9 @@ def device():
     return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
-def games(first, last):
+def games(outputs, first, last):
     """Yield the path and arrays of each cleaned game in a date range."""
-    for path in sorted(CLEAN.glob("*.npz")):
+    for path in sorted(map(Path, outputs)):
         with np.load(path, allow_pickle=False) as file:
             if str(first) <= file["date"].item() <= str(last):
                 yield path, dict(file)
@@ -91,12 +91,18 @@ def fit(network, inputs, answers, config):
 
 
 def run():
-    stamp.check(CLEAN, "clean")
-    config = stamp.settings("train")
+    snapshot = stamp.start(
+        "train",
+        [Path(__file__), Path(clips.__file__), Path(stamp.__file__)],
+        (CLEAN, "clean"),
+    )
+    config = snapshot["settings"]
     cleaning = stamp.settings("clean")
     rate = cleaning["moments_per_second"]
     paths, found, labels, whole = [], [], [], Counter()
-    for path, game in games(cleaning["training_first"], cleaning["training_last"]):
+    for path, game in games(
+        snapshot["inputs"], cleaning["training_first"], cleaning["training_last"]
+    ):
         paths.append(path)
         _, players, _ = clips.cut(game, config, rate, config["clip_seconds"])
         whole.update(players.tolist())
@@ -139,14 +145,5 @@ def run():
             indent=2,
         )
     )
-    code = [Path(module.__file__) for module in (clips, stamp)]
-    stamp.write(
-        folder,
-        "train",
-        paths,
-        [Path(__file__), *code],
-        [weights, record],
-        previous=(CLEAN, "clean"),
-        used=config,
-    )
+    stamp.write(folder, snapshot, [weights, record], inputs=paths)
     print(f"Saved {folder} after {seconds} s of training")

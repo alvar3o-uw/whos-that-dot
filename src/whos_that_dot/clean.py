@@ -184,8 +184,10 @@ def save(game, config):
 
 
 def run():
-    stamp.check(RAW, "download")
-    config = stamp.settings("clean")
+    snapshot = stamp.start(
+        "clean", [Path(__file__), Path(stamp.__file__)], (RAW, "download")
+    )
+    config = snapshot["settings"]
     rate = config["moments_per_second"]
     if (
         not isinstance(rate, int)
@@ -230,13 +232,5 @@ def run():
         raise ValueError(
             "; ".join([f"No usable games in {', '.join(empty)}", *summary, *skipped])
         )
-    stamp.write(
-        CLEAN,
-        "clean",
-        [ZIP],
-        [Path(__file__), Path(stamp.__file__)],
-        outputs,
-        previous=(RAW, "download"),
-        used=config,
-    )
+    stamp.write(CLEAN, snapshot, outputs)
     print(*summary, *skipped, sep="\n")

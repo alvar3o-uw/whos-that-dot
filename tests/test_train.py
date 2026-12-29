@@ -85,3 +85,9 @@ def test_run_goes_stale(cleaned, change):
         (run / "weights.pt").write_bytes(b"changed")
     with pytest.raises(stamp.Stale, match="whos-that-dot train$"):
         stamp.check(run, "train")
+
+
+def test_ignores_unlisted_training_game(cleaned):
+    [game] = cleaned([("2026-01-19", made_up_game({7: CALM, 9: CIRCLING}))])
+    game.with_name("backup.npz").write_bytes(game.read_bytes())
+    assert "from 1 games" in train()

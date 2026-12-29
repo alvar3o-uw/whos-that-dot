@@ -64,8 +64,8 @@ def cleaned(tmp_path, monkeypatch):
         for number, (day, game) in enumerate(games):
             paths.append(clean / f"{number:010}.npz")
             np.savez(paths[-1], game_id=f"{number:010}", date=day, **game)
-        stamp.write(raw, "download", [], [], [raw / "archive.zip"])
-        stamp.write(clean, "clean", [], [], paths, previous=(raw, "download"))
+        stamp.write(raw, stamp.start("download", []), [raw / "archive.zip"])
+        stamp.write(clean, stamp.start("clean", [], (raw, "download")), paths)
         return paths
 
     return save

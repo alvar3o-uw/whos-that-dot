@@ -55,13 +55,8 @@ def archive(tmp_path, monkeypatch):
 
 def clean(file, status=0, stale=False):
     file.close()
-    stamp.write(
-        ZIP.parent,
-        "download",
-        [],
-        [Path(download.__file__), Path(stamp.__file__)],
-        [ZIP],
-    )
+    snapshot = stamp.start("download", [Path(download.__file__), Path(stamp.__file__)])
+    stamp.write(ZIP.parent, snapshot, [ZIP])
     if stale:
         ZIP.write_bytes(b"changed")
     result = subprocess.run(
@@ -177,7 +172,10 @@ def test_stale_zip(archive):
 def test_clean_stamp(archive):
     game(archive, "2026-01-19", FIRST)
     clean(archive)
-    SETTINGS.write_text(SETTINGS.read_text().replace("steps = 1000", "steps = 10"))
+    before = SETTINGS.read_text()
+    after = before.replace("steps = 8000", "steps = 10")
+    assert after != before
+    SETTINGS.write_text(after)
     stamp.check(CLEAN, "clean")
     original = SETTINGS.read_text()
     SETTINGS.write_text(
@@ -192,3 +190,27 @@ def test_clean_stamp(archive):
     ZIP.write_bytes(b"changed")
     with pytest.raises(stamp.Stale, match="whos-that-dot download"):
         stamp.check(CLEAN, "clean")
+
+
+@pytest.mark.parametrize("change", ["code", "parent", "input"])
+def test_change_during_clean(archive, monkeypatch, change):
+    from whos_that_dot import clean as cleaner
+
+    game(archive, "2026-01-19", FIRST)
+    archive.close()
+    stamp.write(ZIP.parent, stamp.start("download", []), [ZIP])
+    code = Path("clean.py")
+    code.write_text("original")
+    monkeypatch.setattr(cleaner, "__file__", str(code))
+    choose = cleaner.choose
+
+    def edit(config):
+        yield from choose(config)
+        path = {"code": code, "parent": ZIP.parent / "stamp.json", "input": ZIP}[change]
+        with path.open("ab") as file:
+            file.write(b" ")
+
+    monkeypatch.setattr(cleaner, "choose", edit)
+    with pytest.raises(stamp.Stale, match="Run whos-that-dot clean$"):
+        cleaner.run()
+    assert not (CLEAN / "stamp.json").exists()

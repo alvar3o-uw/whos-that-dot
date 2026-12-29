@@ -15,11 +15,13 @@ def run():
     if not folders:
         raise ValueError("No training run found. Run whos-that-dot train")
     folder = folders[-1]
-    stamp.check(folder, "train")
-    rules, cleaning = stamp.settings("train"), stamp.settings("clean")
+    run = stamp.check(folder, "train")
+    rules, cleaning = run.settings, run.parent.settings
     network, listed = train.load(folder)
     chosen, real = [], []
-    for _, game in train.games(cleaning["middle_first"], cleaning["middle_last"]):
+    for _, game in train.games(
+        run.parent.outputs, cleaning["middle_first"], cleaning["middle_last"]
+    ):
         # Whole clips apart, so the clips never overlap.
         moments, players, _ = clips.cut(
             game, rules, cleaning["moments_per_second"], rules["clip_seconds"]

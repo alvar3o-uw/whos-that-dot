@@ -1,6 +1,7 @@
 import hashlib
 import json
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -16,15 +17,48 @@ def settings(step):
         return tomllib.load(file)[step]
 
 
-def write(folder, step, inputs, code, outputs, *, previous=None, used=None):
-    """Publish the step's stamp after all outputs are in place."""
+@dataclass
+class Verified:
+    digest: str
+    outputs: dict[str, str]
+    settings: dict
+    parent: Verified | None
+
+
+def start(step, code, previous=None):
+    """Capture source and verified parent outputs before processing."""
     record = {
         "step": step,
-        "previous": [str(previous[0]), previous[1]] if previous else None,
-        "settings": settings(step) if used is None else used,
+        "settings": settings(step),
+        "code": {str(path): fingerprint(path) for path in code},
+        "previous": None,
+        "inputs": {},
     }
-    for group, paths in (("inputs", inputs), ("code", code), ("outputs", outputs)):
-        record[group] = {str(path): fingerprint(path) for path in paths}
+    if previous:
+        folder, command = previous
+        parent = check(folder, command)
+        record["previous"] = [str(folder), command, parent.digest]
+        record["inputs"] = parent.outputs
+    return record
+
+
+def write(folder, record, outputs, *, inputs=None):
+    """Publish only if the files still match the versions used."""
+    step = record["step"]
+    if inputs is not None:
+        record["inputs"] = {str(path): record["inputs"][str(path)] for path in inputs}
+    record["outputs"] = {str(path): fingerprint(path) for path in outputs}
+    try:
+        for group in ("inputs", "code"):
+            for name, digest in record[group].items():
+                if fingerprint(Path(name)) != digest:
+                    raise ValueError
+        if record["previous"]:
+            parent, _, digest = record["previous"]
+            if fingerprint(Path(parent) / "stamp.json") != digest:
+                raise ValueError
+    except OSError, ValueError:
+        raise Stale(f"Files changed. Run whos-that-dot {step}") from None
     folder.mkdir(parents=True, exist_ok=True)
     temp = folder / "stamp.json.tmp"
     temp.write_text(json.dumps(record, default=str, indent=2))
@@ -36,15 +70,21 @@ def check(folder, step):
     path = folder / "stamp.json"
     problem = path
     try:
-        record = json.loads(path.read_text())
+        content = path.read_bytes()
+        record = json.loads(content)
         if record["step"] != step:
             raise ValueError
         previous = record["previous"]
+        parent = None
         if previous:
-            parent, command = previous
-            check(Path(parent), command)
+            directory, command, digest = previous
+            parent = check(Path(directory), command)
+            problem = Path(directory) / "stamp.json"
+            if parent.digest != digest:
+                raise ValueError
         problem = "settings.toml"
-        current = json.loads(json.dumps(settings(step), default=str))
+        config = settings(step)
+        current = json.loads(json.dumps(config, default=str))
         saved = record["settings"]
         for key in current.keys() | saved.keys():
             problem = f"{step}.{key}"
@@ -56,6 +96,9 @@ def check(folder, step):
                 problem = name
                 if fingerprint(Path(name)) != digest:
                     raise ValueError
+        return Verified(
+            hashlib.sha256(content).hexdigest(), record["outputs"], config, parent
+        )
     except Stale:
         raise
     except OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError:

@@ -52,7 +52,8 @@ def fetch(url, part):
 
 
 def run():
-    config = stamp.settings("download")
+    snapshot = stamp.start("download", [Path(__file__), Path(stamp.__file__)])
+    config = snapshot["settings"]
     url = config["url"]
     validate_url(url)
     size = config["size"]
@@ -76,11 +77,4 @@ def run():
                 "Archive size or SHA-256 fingerprint mismatch. Bad file removed."
             )
         part.replace(archive)
-    stamp.write(
-        folder,
-        "download",
-        [],
-        [Path(__file__), Path(stamp.__file__)],
-        [archive],
-        used=config,
-    )
+    stamp.write(folder, snapshot, [archive])
