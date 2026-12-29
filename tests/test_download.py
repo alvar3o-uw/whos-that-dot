@@ -1,9 +1,14 @@
 import subprocess
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from pathlib import Path
 from threading import Thread
+from urllib.request import Request
 
 import pytest
+
+from whos_that_dot import download as downloader
 
 ZIP = Path("data/raw/archive.zip")
 PART = ZIP.with_suffix(".zip.part")
@@ -115,3 +120,37 @@ def test_interrupted(server):
 def test_http(server):
     download("http://localhost/archive.zip", "https")
     assert not server[0]
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://example.org", "https://127.0.0.1", "http://example.org"]
+)
+def test_redirect_to_local_http(origin):
+    with pytest.raises(ValueError, match="HTTPS"):
+        downloader.Redirect().redirect_request(
+            Request(origin), None, 302, "", {}, "http://127.0.0.1/archive.zip"
+        )
+
+
+@pytest.mark.parametrize("status,partial", [(200, b""), (206, b"a"), (200, b"a")])
+def test_oversized(tmp_path, monkeypatch, status, partial):
+    monkeypatch.chdir(tmp_path)
+    Path("settings.toml").write_text(
+        '[download]\nurl = "https://example.org"\nsize = 3\nsha256 = "unused"'
+    )
+    ZIP.parent.mkdir(parents=True)
+    if partial:
+        PART.write_bytes(partial)
+    response = BytesIO(b"x" * 100)
+    response.status = status
+    response.headers = {"Content-Range": "bytes 1-99/100"}
+    monkeypatch.setattr(
+        "urllib.request.OpenerDirector.open",
+        lambda *args, **kwargs: nullcontext(response),
+    )
+    with pytest.raises(ValueError, match="size"):
+        downloader.run()
+    assert response.tell() == (3 if status == 206 else 4)
+    assert not PART.exists()
+    assert not ZIP.exists()
+    assert not (ZIP.parent / "stamp.json").exists()

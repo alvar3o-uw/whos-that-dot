@@ -1,5 +1,4 @@
 import re
-import shutil
 import ssl
 from http.client import HTTPException
 from pathlib import Path
@@ -11,9 +10,9 @@ import certifi
 from . import stamp
 
 
-def validate_url(url):
+def validate_url(url, *, allow_local=True):
     site = urlsplit(url)
-    if site.scheme == "http" and site.hostname == "127.0.0.1":
+    if allow_local and site.scheme == "http" and site.hostname == "127.0.0.1":
         return
     if site.scheme != "https" or not site.hostname:
         raise ValueError("Download URL must use HTTPS")
@@ -21,11 +20,13 @@ def validate_url(url):
 
 class Redirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        validate_url(newurl)
+        source = urlsplit(req.full_url)
+        local = source.scheme == "http" and source.hostname == "127.0.0.1"
+        validate_url(newurl, allow_local=local)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(url, part):
+def fetch(url, part, size=None):
     offset = part.stat().st_size if part.exists() else 0
     request = Request(url, headers={"User-Agent": "archive-downloader/1.0"})
     if offset:
@@ -40,11 +41,24 @@ def fetch(url, part):
                     raise ValueError("Unexpected Content-Range for partial download")
                 mode = "ab"
             elif response.status == 200:
+                offset = 0
                 mode = "wb"
             else:
                 raise ValueError(f"Unexpected HTTP status {response.status}")
+            if size is None:
+                size = stamp.settings("download")["size"]
+            remaining = size - offset
             with part.open(mode) as file:
-                shutil.copyfileobj(response, file)
+                while chunk := response.read(min(1024 * 1024, remaining + 1)):
+                    remaining -= len(chunk)
+                    if remaining < 0:
+                        break
+                    file.write(chunk)
+            if remaining < 0:
+                part.unlink()
+                raise ValueError(
+                    "Archive exceeds expected size. Run whos-that-dot download"
+                )
     except (HTTPException, OSError) as error:
         raise ValueError(
             f"Download stopped ({error}). Run whos-that-dot download"
@@ -68,7 +82,7 @@ def run():
         archive.unlink()
     if not archive.exists():
         if not part.exists() or part.stat().st_size < size:
-            fetch(url, part)
+            fetch(url, part, size)
         if part.stat().st_size < size:
             raise ValueError("Download stopped early. Run whos-that-dot download")
         if part.stat().st_size != size or stamp.fingerprint(part) != digest:
