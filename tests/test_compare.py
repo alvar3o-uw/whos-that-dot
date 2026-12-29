@@ -70,14 +70,24 @@ def test_order():
     bases = ["base", "other"]
     # Base average is 1/5. A's lead equals luck, B's exceeds it.
     order = ["missing", "a", "b"]
-    assert compare.helped(results, order, bases) == ["b"]
-    assert compare.pick(results, order[:2], bases) == "base"
-    assert compare.pick(results, order, bases) == "b"
+    assert compare.pick(results, order[:2], bases)[0] == "base"
+    assert compare.pick(results, order, bases)[0] == "b"
 
     results["other"] = score(1)
     # Both beat the bases, but their difference equals luck.
-    assert compare.helped(results, order, bases) == ["a", "b"]
-    assert compare.pick(results, order, bases) == "a"
-    assert compare.pick(results, ["b", "a"], bases) == "b"
+    assert compare.pick(results, order, bases)[0] == "a"
+    assert compare.pick(results, ["b", "a"], bases)[0] == "b"
     results["c"] = score(5)
-    assert compare.pick(results, [*order, "c"], bases) == "c"
+    assert compare.pick(results, [*order, "c"], bases)[0] == "c"
+
+
+def test_steps_name_the_pair_that_decided():
+    results = {"base": score(0), "other": score(1), "a": score(3), "b": score(4)}
+    best, steps = compare.pick(results, ["a", "b"], ["base", "other"])
+    assert best == "a"
+    assert [(s.name, s.against, s.beats) for s in steps] == [
+        ("a", "base", True),
+        ("b", "a", False),
+    ]
+    # B leads the base average by 7 of 10, but A by only 1 of 5.
+    assert steps[1].gap.points == pytest.approx(0.2)

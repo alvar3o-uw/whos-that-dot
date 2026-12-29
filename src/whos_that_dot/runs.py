@@ -9,8 +9,10 @@ from . import stamp
 def newest(version):
     """Return the folder of a version's newest finished run, or None."""
     for folder in sorted(Path("runs").glob("*/"), reverse=True):
-        record = folder / "run.json"
-        if record.exists() and json.loads(record.read_text()).get("version") == version:
+        # The stamp is written last, so a run without one never finished.
+        if not (folder / "stamp.json").exists():
+            continue
+        if json.loads((folder / "run.json").read_text()).get("version") == version:
             return folder
 
 

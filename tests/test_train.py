@@ -202,15 +202,20 @@ def test_nudges_move_the_dot_and_the_ball_together():
 
     torch.manual_seed(0)
     clips = torch.zeros(500, 45, 4)
-    clips[..., 0] = 10
-    moved = nudge(clips) - clips
-    shift = moved.mean(dim=1)
-    # Up to a foot each way, plus 3% of the 10 ft for the player.
-    assert 0.8 < shift[:, 2:].abs().max() < 1.1
-    assert shift[:, 0].abs().max() < 1.4
-    apart = shift[:, :2] - shift[:, 2:]
-    assert apart.abs().max() < 0.4
-    assert not clips[..., 1:].any()
+    clips[..., 0], clips[..., 2] = 30, 20
+    before = clips.clone()
+    moved = nudge(clips)
+    assert torch.equal(clips, before)
+    places = moved.mean(dim=1)
+    # At 0 ft the stretch does nothing, so this is the shift: up to a foot.
+    assert 0.9 < places[:, 1].abs().max() < 1.1
+    assert (places[:, 1] - places[:, 3]).abs().max() < 0.1
+    # The 10 ft between them stretches by up to 3%, differently in each clip.
+    apart = places[:, 0] - places[:, 2]
+    assert 9.6 < apart.min() < 9.8
+    assert 10.2 < apart.max() < 10.4
+    # About an inch of wobble from moment to moment.
+    assert 0.07 < moved.std(dim=1).mean() < 0.09
 
 
 def test_refuses_an_unknown_version(cleaned):

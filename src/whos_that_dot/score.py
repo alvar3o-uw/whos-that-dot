@@ -5,7 +5,7 @@ import json
 import numpy as np
 import torch
 
-from . import clips, piles, places, runs, stamp, train
+from . import clips, compare, piles, places, runs, stamp, train
 from .accuracy import accuracy
 
 
@@ -59,6 +59,7 @@ def run(version=None):
 
     first_guesses = named(guesses[:, :, :first_players], listed)
     result = {
+        "made_from": compare.made_from(folder),
         "square_feet": best,
         "headline_by_square_feet": by_feet,
         "guesses": [
