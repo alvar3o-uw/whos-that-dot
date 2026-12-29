@@ -315,8 +315,10 @@ def test_repairs(archive):
         FIRST
     ]
     assert len(repairs) == 2
-    for word in ("team", "clock"):
-        assert any(word in repair and repair in output for repair in repairs)
+    team, trim = repairs
+    assert "team" in team and team in output
+    assert "trimmed period" in trim and trim not in output
+    assert "1 trimmed period" in output and "data/clean/report.json" in output
     assert FIRST in output
     with np.load(CLEAN / f"{FIRST}.npz") as saved:
         assert dict(zip(saved["player_ids"], saved["team_ids"])) == {7: 41, 9: 52}

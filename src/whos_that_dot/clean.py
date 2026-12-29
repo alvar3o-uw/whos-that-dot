@@ -252,6 +252,51 @@ def save(game, config):
     return None, repairs, len(periods) < 4
 
 
+def traded(report, config):
+    import numpy as np
+
+    appearances = {}
+    for name in ("training", "middle"):
+        for number in report[name]["saved"]:
+            with np.load(CLEAN / f"{number}.npz") as data:
+                clock = data["clock"]
+                period = data["period"]
+                running = (period[1:] == period[:-1]) & (clock[1:] < clock[:-1])
+                positions = data["players"][:, 1:, 0]
+                played = (np.isfinite(positions) & running).any(axis=1)
+                for player, team in zip(
+                    data["player_ids"][played], data["team_ids"][played]
+                ):
+                    teams = appearances.setdefault(str(player), {})
+                    teams.setdefault(int(team), []).append(number)
+
+    players = {}
+    games = set()
+    for player, teams in appearances.items():
+        if len(teams) != 2:
+            continue
+        old, new = teams
+        if (
+            len(teams[old]) >= config["traded_old_games"]
+            and len(teams[new]) >= config["traded_new_games"]
+        ):
+            players[player] = {
+                "old_team": old,
+                "new_team": new,
+                "old_games": teams[old],
+            }
+            games.update(teams[old])
+    return {"players": players, "games": sorted(games)}
+
+
+def write_json(name, data):
+    path = CLEAN / name
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(data, indent=2))
+    temp.replace(path)
+    return path
+
+
 def run():
     snapshot = stamp.start(
         "clean",
@@ -284,6 +329,7 @@ def run():
     outputs = []
     summary = []
     details = []
+    trimmed = 0
     report = {"left_out": left_out}
     empty = []
     with ProcessPoolExecutor(max_workers=6) as pool:
@@ -312,20 +358,29 @@ def run():
                     short.append(number)
                 if repairs:
                     repaired[number] = repairs
-                    details.extend(f"{number}: {repair}" for repair in repairs)
+                    for repair in repairs:
+                        if repair.startswith("trimmed period "):
+                            trimmed += 1
+                        else:
+                            details.append(f"{number}: {repair}")
             summary.append(
                 f"{name}: {len(saved)} saved of {len(group)}, {len(short)} short"
             )
             if not saved and name in ("training", "middle"):
                 empty.append(name)
     details.extend(f"{number}: left out" for number in left_out)
-    path = CLEAN / "report.json"
-    temp = path.with_suffix(".json.tmp")
-    temp.write_text(json.dumps(report, indent=2))
-    temp.replace(path)
+    path = write_json("report.json", report)
+    if trimmed:
+        unit = "period" if trimmed == 1 else "periods"
+        summary.append(f"{trimmed} trimmed {unit}, see {path}")
     if empty:
         raise ValueError(
             "; ".join([f"No usable games in {', '.join(empty)}", *summary, *details])
         )
-    stamp.write(CLEAN, snapshot, [*outputs, path])
+    trades = traded(report, config)
+    summary.append(
+        f"{len(trades['players'])} traded players, {len(trades['games'])} old-team games"
+    )
+    traded_path = write_json("traded.json", trades)
+    stamp.write(CLEAN, snapshot, [*outputs, path, traded_path])
     print(*summary, *details, sep="\n")
