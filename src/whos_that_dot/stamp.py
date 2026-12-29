@@ -11,10 +11,41 @@ def fingerprint(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def settings(step):
-    """Read one command's settings from the working directory."""
+def _read():
     with Path("settings.toml").open("rb") as file:
-        return tomllib.load(file)[step]
+        return tomllib.load(file)
+
+
+def _chosen(config):
+    return config.get("choice", {}).get("version", "base")
+
+
+def _resolve(config, step, version):
+    base = config[step]
+    if step != "train" or version == "base":
+        return base
+    versions = config.get("versions", {})
+    if version not in versions:
+        raise ValueError(f"Unknown version {version}")
+    changes = versions[version]
+    for key in changes:
+        if key not in base:
+            raise ValueError(f"Version {version}: unknown setting {key}")
+    return base | changes
+
+
+def settings(step, version=None):
+    """Read one command's settings, defaulting to the chosen training version."""
+    config = _read()
+    if step == "train" and version is None:
+        version = _chosen(config)
+    return _resolve(config, step, version)
+
+
+def _rerun(step, version, config):
+    if step == "train" and version is not None and version != _chosen(config):
+        return f"train --version {version}"
+    return step
 
 
 @dataclass
@@ -25,15 +56,20 @@ class Verified:
     parent: Verified | None
 
 
-def start(step, code, previous=None):
+def start(step, code, previous=None, version=None):
     """Capture source and verified parent outputs before processing."""
+    config = _read()
+    if step == "train" and version is None:
+        version = _chosen(config)
     record = {
         "step": step,
-        "settings": settings(step),
+        "settings": _resolve(config, step, version),
         "code": {str(path): fingerprint(path) for path in code},
         "previous": None,
         "inputs": {},
     }
+    if step == "train":
+        record["version"] = version
     if previous:
         folder, command = previous
         parent = check(folder, command)
@@ -58,6 +94,8 @@ def write(folder, record, outputs, *, inputs=None):
             if fingerprint(Path(parent) / "stamp.json") != digest:
                 raise ValueError
     except OSError, ValueError:
+        if step == "train":
+            step = _rerun(step, record.get("version"), _read())
         raise Stale(f"Files changed. Run whos-that-dot {step}") from None
     folder.mkdir(parents=True, exist_ok=True)
     temp = folder / "stamp.json.tmp"
@@ -69,11 +107,13 @@ def check(folder, step):
     """Check ancestors first and name the earliest command needing a rerun."""
     path = folder / "stamp.json"
     problem = path
+    rerun = step
     try:
         content = path.read_bytes()
         record = json.loads(content)
         if record["step"] != step:
             raise ValueError
+        version = record.get("version", "base")
         previous = record["previous"]
         parent = None
         if previous:
@@ -81,9 +121,13 @@ def check(folder, step):
             parent = check(Path(directory), command)
             problem = Path(directory) / "stamp.json"
             if parent.digest != digest:
+                if step == "train":
+                    rerun = _rerun(step, version, _read())
                 raise ValueError
         problem = "settings.toml"
-        config = settings(step)
+        config_file = _read()
+        rerun = _rerun(step, version, config_file)
+        config = _resolve(config_file, step, version)
         current = json.loads(json.dumps(config, default=str))
         saved = record["settings"]
         for key in current.keys() | saved.keys():
@@ -102,7 +146,9 @@ def check(folder, step):
     except Stale:
         raise
     except OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError:
-        raise Stale(f"{problem} missing or changed. Run whos-that-dot {step}") from None
+        raise Stale(
+            f"{problem} missing or changed. Run whos-that-dot {rerun}"
+        ) from None
 
 
 class Stale(ValueError):
