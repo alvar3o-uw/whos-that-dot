@@ -27,7 +27,7 @@ class Redirect(HTTPRedirectHandler):
 
 def fetch(url, part):
     offset = part.stat().st_size if part.exists() else 0
-    request = Request(url)
+    request = Request(url, headers={"User-Agent": "archive-downloader/1.0"})
     if offset:
         request.add_header("Range", f"bytes={offset}-")
     try:
