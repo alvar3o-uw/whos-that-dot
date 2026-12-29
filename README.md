@@ -41,6 +41,6 @@ The choices behind each step, like the dates and clip length, are in `settings.t
 ## How the test stays fair
 
 - **Games are split by date.** The network learns from January 19 to March 20 and is compared on March 21 to April 1. April 2 to 12 and the playoffs stay locked until the final test.
-- **Traded players can't be named by their old team.** Every game a traded player played for his old team is left out of training, for everyone. That list comes from who played for which team up to April 1, so it uses line-ups from the comparison games, but never their movement.
+- **Old teams are left out.** Every game a traded player played for his old team stays out of training, for everyone. That list comes from who played for which team up to April 1, so it uses line-ups from the comparison games, but never their movement.
 - **The rival sets the bar.** It only knows how often each player stood in each square of the court. It guesses from the same 90 seconds as the network.
 - **Some games are cut short.** In 39 of the 86 games from April 2 to 12, the tracking data has fewer than four periods. They're kept, because most players still have 90 usable seconds.
