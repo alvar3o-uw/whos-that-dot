@@ -147,5 +147,6 @@ def run():
         [Path(__file__), *code],
         [weights, record],
         previous=(CLEAN, "clean"),
+        used=config,
     )
     print(f"Saved {folder} after {seconds} s of training")

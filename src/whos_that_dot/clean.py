@@ -237,5 +237,6 @@ def run():
         [Path(__file__), Path(stamp.__file__)],
         outputs,
         previous=(RAW, "download"),
+        used=config,
     )
     print(*summary, *skipped, sep="\n")

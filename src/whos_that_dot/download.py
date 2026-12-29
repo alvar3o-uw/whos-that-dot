@@ -77,5 +77,10 @@ def run():
             )
         part.replace(archive)
     stamp.write(
-        folder, "download", [], [Path(__file__), Path(stamp.__file__)], [archive]
+        folder,
+        "download",
+        [],
+        [Path(__file__), Path(stamp.__file__)],
+        [archive],
+        used=config,
     )

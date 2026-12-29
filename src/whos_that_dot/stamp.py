@@ -16,12 +16,12 @@ def settings(step):
         return tomllib.load(file)[step]
 
 
-def write(folder, step, inputs, code, outputs, *, previous=None):
+def write(folder, step, inputs, code, outputs, *, previous=None, used=None):
     """Publish the step's stamp after all outputs are in place."""
     record = {
         "step": step,
         "previous": [str(previous[0]), previous[1]] if previous else None,
-        "settings": settings(step),
+        "settings": settings(step) if used is None else used,
     }
     for group, paths in (("inputs", inputs), ("code", code), ("outputs", outputs)):
         record[group] = {str(path): fingerprint(path) for path in paths}
