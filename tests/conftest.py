@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +21,10 @@ clip_seconds = 9
 clips_per_score = 10
 minimum_share_seen = 0.6
 training_step_seconds = 3
-players = 2
+fewest_games = 1
+fewest_minutes = 0
+headline_players = 2
+square_feet = [3, 5, 8]
 steps = 60
 batch_size = 32
 network_size = 8
@@ -61,13 +65,24 @@ def cleaned(tmp_path, monkeypatch):
     clean.mkdir()
     (raw / "archive.zip").write_bytes(b"a")
 
-    def save(games):
+    def save(games, old=()):
+        """A game is (day, arrays) or (day, arrays, number); None can't be opened."""
         paths = []
-        for number, (day, game) in enumerate(games):
-            paths.append(clean / f"{number:010}.npz")
-            np.savez(paths[-1], game_id=f"{number:010}", date=day, **game)
+        for i, (day, game, *number) in enumerate(games):
+            number = number[0] if number else f"{i:010}"
+            paths.append(clean / f"{number}.npz")
+            if number in old:
+                paths[-1].write_bytes(b"never open this")
+                continue
+            arrays = {"players": np.array([None])} if game is None else game
+            np.savez(paths[-1], game_id=number, date=day, **arrays)
+        report, traded = clean / "report.json", clean / "traded.json"
+        report.write_text("{}")
+        traded.write_text(json.dumps({"players": {}, "games": list(old)}))
         stamp.write(raw, stamp.start("download", []), [raw / "archive.zip"])
-        stamp.write(clean, stamp.start("clean", [], (raw, "download")), paths)
+        stamp.write(
+            clean, stamp.start("clean", [], (raw, "download")), [*paths, report, traded]
+        )
         return paths
 
     return save
