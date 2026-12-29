@@ -1,12 +1,11 @@
-"""Compare the newest run with a rival that only knows where each player stands."""
+"""Compare a version's newest run with a rival that only knows where each player stands."""
 
 import json
-from pathlib import Path
 
 import numpy as np
 import torch
 
-from . import clips, piles, places, stamp, train
+from . import clips, piles, places, runs, stamp, train
 from .accuracy import accuracy
 
 
@@ -16,17 +15,20 @@ def among(clip_scores, real, count):
     return float(accuracy(clip_scores[kept][:, :, :count], real[kept]))
 
 
-def run():
-    folders = sorted(Path("runs").glob("*/"))
-    if not folders:
-        raise ValueError("No training run found. Run whos-that-dot train")
-    folder = folders[-1]
-    run = stamp.check(folder, "train")
+def named(clip_scores, listed):
+    """Return the player ID with the highest total in each player-game."""
+    return np.array(listed)[clip_scores.sum(axis=1).argmax(axis=1)].tolist()
+
+
+def run(version=None):
+    version = version or stamp.chosen()
+    stamp.settings("train", version)
+    folder, run = runs.find(version)
     rules, cleaning = run.settings, run.parent.settings
     network, listed = train.load(folder)
     per_score = rules["clips_per_score"]
-    chosen, real = [], []
-    for _, game in piles.games(run.parent.outputs, "middle"):
+    chosen, real, numbers = [], [], []
+    for path, game in piles.games(run.parent.outputs, "middle"):
         # Whole clips apart, so the clips never overlap.
         moments, players, _ = clips.cut(
             game, rules, cleaning["moments_per_second"], rules["clip_seconds"]
@@ -36,6 +38,7 @@ def run():
             if len(first) == per_score:
                 chosen.append(first)
                 real.append(place)
+                numbers.append(path.stem)
     first_players = min(rules["headline_players"], len(listed))
     real = np.array(real)
     if not (real < first_players).any():
@@ -44,7 +47,8 @@ def run():
     moments = np.concatenate(chosen)
     shape = len(real), per_score, len(listed)
     with torch.no_grad():
-        guesses = network(torch.from_numpy(moments)).numpy().reshape(shape)
+        parts = [network(part) for part in torch.from_numpy(moments).split(2048)]
+    guesses = torch.cat(parts).numpy().reshape(shape)
     with np.load(folder / "places.npz") as saved:
         rivals = {
             feet: places.scores(moments, saved[str(feet)], feet).reshape(shape)
@@ -53,9 +57,28 @@ def run():
     by_feet = {feet: among(rivals[feet], real, first_players) for feet in rivals}
     best = max(by_feet, key=by_feet.get)
 
-    result = {"square_feet": best, "headline_by_square_feet": by_feet}
+    first_guesses = named(guesses[:, :, :first_players], listed)
+    result = {
+        "square_feet": best,
+        "headline_by_square_feet": by_feet,
+        "guesses": [
+            {
+                "game": number,
+                "player": listed[place],
+                "first": first if place < first_players else None,
+                "all": of_all,
+            }
+            for number, place, first, of_all in zip(
+                numbers,
+                real.tolist(),
+                first_guesses,
+                named(guesses, listed),
+                strict=True,
+            )
+        ],
+    }
     seconds = per_score * rules["clip_seconds"]
-    print(f"Run {folder.name}, middle pile, {seconds} s per player-game")
+    print(f"Run {folder.name}, {version}, middle pile, {seconds} s per player-game")
     for name, label, count in (
         ("headline", "First", first_players),
         ("whole_list", "All", len(listed)),

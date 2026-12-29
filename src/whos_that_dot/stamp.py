@@ -42,6 +42,21 @@ def settings(step, version=None):
     return _resolve(config, step, version)
 
 
+def chosen():
+    """Name the version used when none is given."""
+    return _chosen(_read())
+
+
+def versions():
+    """Name every version, base first, then in the settings file's order."""
+    return ["base", *_read().get("versions", {})]
+
+
+def rerun(step, version):
+    """Write the command that makes a version's files again."""
+    return step if version == chosen() else f"{step} --version {version}"
+
+
 def _rerun(step, version, config):
     if step == "train" and version is not None and version != _chosen(config):
         return f"train --version {version}"

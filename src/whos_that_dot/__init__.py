@@ -2,7 +2,7 @@ import argparse
 import sys
 from importlib import import_module
 
-from . import clean, download
+from . import clean, compare, download
 
 
 def main() -> None:
@@ -17,9 +17,12 @@ def main() -> None:
     train = commands.add_parser("train", help="Train a version of the network")
     train.add_argument("--version", help="A name from [versions] in settings.toml")
     train.set_defaults(run=lambda: run_with_pytorch("train", args.version))
-    commands.add_parser("score", help="Score the newest training run").set_defaults(
-        run=lambda: run_with_pytorch("score")
-    )
+    score = commands.add_parser("score", help="Score a version's newest run")
+    score.add_argument("--version", help="A name from [versions] in settings.toml")
+    score.set_defaults(run=lambda: run_with_pytorch("score", args.version))
+    commands.add_parser(
+        "compare", help="Compare the scored versions and pick one"
+    ).set_defaults(run=compare.run)
     args = parser.parse_args()
     if not hasattr(args, "run"):
         parser.print_help()

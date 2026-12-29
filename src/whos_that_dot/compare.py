@@ -1,6 +1,16 @@
-from dataclasses import dataclass
+"""Compare scored versions by a rule fixed before any of them ran."""
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
+
+from . import runs, stamp
+
+# The base from two random starts: their gap shows how much is luck.
+BASES = ["base", "other-start"]
+HALF = "half-games"
 
 
 @dataclass
@@ -45,7 +55,7 @@ def luck(base, other):
 
 def beats(gap, luck):
     """Require a lead beyond luck and a range strictly above zero."""
-    return gap.points > luck and gap.low > 0
+    return bool(gap.points > luck and gap.low > 0)
 
 
 def helped(results, names, base_names):
@@ -71,3 +81,72 @@ def pick(results, order, base_names):
         if beats(lead(results[name], olds), noise):
             best = name
     return best
+
+
+def scored(version):
+    """Read a version's saved scores, or stop with the command that makes them."""
+    folder, _ = runs.find(version)
+    path = folder / "score.json"
+    if not path.exists():
+        command = stamp.rerun("score", version)
+        raise ValueError(f"{version} has no scores. Run whos-that-dot {command}")
+    return json.loads(path.read_text())
+
+
+def run():
+    names = stamp.versions()
+    ready = [name for name in names if name in BASES or runs.newest(name)]
+    scores = {name: scored(name) for name in ready}
+    results = {
+        name: {
+            (guess["game"], guess["player"]): guess["first"] == guess["player"]
+            for guess in score["guesses"]
+            if guess["first"] is not None
+        }
+        for name, score in scores.items()
+    }
+    bases = [results[name] for name in BASES]
+    noise = luck(*bases)
+    order = [name for name in ready if name not in (*BASES, HALF)]
+    better = helped(results, order, BASES)
+    best = pick(results, order, BASES)
+
+    print(f"Two starts of the base differ by {noise:.1%} on the first players")
+    print(f"{'version':<16}{'first':>7}{'rival':>7}{'all':>7}  lead over the base")
+    rows = {}
+    for name in ready:
+        headline, whole = scores[name]["headline"], scores[name]["whole_list"]
+        rows[name] = row = {
+            "network": headline["network"],
+            "spots_only": headline["spots_only"],
+            "whole_list": whole["network"],
+            "beats_base": name in better,
+        }
+        line = (
+            f"{name:<16}{row['network']:>7.1%}{row['spots_only']:>7.1%}"
+            f"{row['whole_list']:>7.1%}"
+        )
+        if name in order:
+            gap = lead(results[name], bases)
+            row |= {
+                "lead": gap.points,
+                "low": gap.low,
+                "high": gap.high,
+                "player_games": gap.player_games,
+            }
+            line += f"  {gap.points:+.1%} ({gap.low:+.1%} to {gap.high:+.1%})"
+            line += ", beats it" * row["beats_base"]
+        print(line)
+    waiting = [name for name in names if name not in ready]
+    if waiting:
+        print(f"Not trained yet: {', '.join(waiting)}")
+    print(f"Pick: {best}")
+    table = {"luck": noise, "pick": best, "versions": rows}
+    if HALF in ready:
+        gap = lead(results[best], [results[HALF]])
+        table["all_games_over_half"] = asdict(gap) | {"beats": beats(gap, noise)}
+        print(
+            f"All games over half the games: {gap.points:+.1%} "
+            f"({gap.low:+.1%} to {gap.high:+.1%})"
+        )
+    Path("runs/comparison.json").write_text(json.dumps(table, indent=2))
