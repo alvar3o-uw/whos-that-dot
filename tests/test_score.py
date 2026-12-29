@@ -69,6 +69,21 @@ def test_headline_ignores_players_after_the_first(cleaned):
     assert whole["network"] == 0.5
 
 
+def test_rival_headline_ignores_players_after_the_first(cleaned):
+    shorter = CALM - [30, 0]
+    shorter[500:] = np.nan
+    training = made_up_game({7: CALM, 9: CALM - [15, 0], 3: shorter})
+    # Here 9 stands where 3 did, but among the first two he is nearest himself.
+    middle = made_up_game({9: CALM - [30, 0]})
+    cleaned([("2026-03-20", training), ("2026-03-21", middle)])
+    call("train")
+    call("score")
+    [run] = Path("runs").iterdir()
+    saved = json.loads((run / "score.json").read_text())
+    assert saved["headline"]["spots_only"] == 1
+    assert saved["whole_list"]["spots_only"] == 0
+
+
 def test_names_the_best_square_size(cleaned):
     settings = Path("settings.toml")
     text = settings.read_text()

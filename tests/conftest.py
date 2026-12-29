@@ -1,10 +1,11 @@
 import json
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from whos_that_dot import stamp
+from whos_that_dot import piles, stamp
 
 SETTINGS = """[download]
 size = 1
@@ -66,18 +67,20 @@ def cleaned(tmp_path, monkeypatch):
     (raw / "archive.zip").write_bytes(b"a")
 
     def save(games, old=()):
-        """A game is (day, arrays) or (day, arrays, number); None can't be opened."""
+        """A game is (day, arrays) or (day, arrays, number); None is unreadable."""
         paths = []
+        saved = {name: {"saved": []} for name in piles.NAMES}
         for i, (day, game, *number) in enumerate(games):
             number = number[0] if number else f"{i:010}"
             paths.append(clean / f"{number}.npz")
-            if number in old:
+            pile = piles.pile(number, date.fromisoformat(day), stamp.settings("clean"))
+            saved[pile]["saved"].append(number)
+            if game is None:
                 paths[-1].write_bytes(b"never open this")
-                continue
-            arrays = {"players": np.array([None])} if game is None else game
-            np.savez(paths[-1], game_id=number, date=day, **arrays)
+            else:
+                np.savez(paths[-1], game_id=number, date=day, **game)
         report, traded = clean / "report.json", clean / "traded.json"
-        report.write_text("{}")
+        report.write_text(json.dumps(saved))
         traded.write_text(json.dumps({"players": {}, "games": list(old)}))
         stamp.write(raw, stamp.start("download", []), [raw / "archive.zip"])
         stamp.write(

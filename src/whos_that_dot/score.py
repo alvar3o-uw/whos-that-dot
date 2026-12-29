@@ -26,7 +26,7 @@ def run():
     network, listed = train.load(folder)
     per_score = rules["clips_per_score"]
     chosen, real = [], []
-    for _, game in piles.games(run.parent.outputs, "middle", cleaning):
+    for _, game in piles.games(run.parent.outputs, "middle"):
         # Whole clips apart, so the clips never overlap.
         moments, players, _ = clips.cut(
             game, rules, cleaning["moments_per_second"], rules["clip_seconds"]

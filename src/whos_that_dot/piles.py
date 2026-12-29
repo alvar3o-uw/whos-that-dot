@@ -1,4 +1,4 @@
-from datetime import date
+import json
 from itertools import combinations
 from pathlib import Path
 
@@ -25,23 +25,25 @@ def pile(number, day, config):
             return name
 
 
-def games(outputs, name, config):
-    """Check access immediately, then read only the requested pile's arrays."""
+def games(outputs, name):
+    """Yield the path and arrays of one pile's games, never opening the others.
+
+    outputs are the files `clean` saved. Its report says which pile each game is in.
+    """
     if name in ("last", "playoffs"):
         raise ValueError(f"{name} stays closed until the final scoring")
     if name not in NAMES:
         raise ValueError(f"Unknown pile: {name}")
-    validate(config)
+    paths = {path.name: path for path in map(Path, outputs)}
+    saved = json.loads(paths["report.json"].read_text())[name]["saved"]
 
     def selected():
         import numpy as np
 
-        for path in sorted(map(Path, outputs)):
-            if path.suffix != ".npz":
-                continue
-            with np.load(path, allow_pickle=False) as file:
-                day = date.fromisoformat(file["date"].item())
-                if pile(file["game_id"].item(), day, config) == name:
+        for number in sorted(saved):
+            path = paths.get(f"{number}.npz")
+            if path:
+                with np.load(path, allow_pickle=False) as file:
                     yield path, dict(file)
 
     return selected()

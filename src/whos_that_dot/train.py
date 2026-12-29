@@ -107,7 +107,7 @@ def run():
     old = set(json.loads(traded.read_text())["games"])
     allowed = [path for path in snapshot["inputs"] if Path(path).stem not in old]
     paths, found, labels, whole = [], [], [], defaultdict(list)
-    for path, game in piles.games(allowed, "training", cleaning):
+    for path, game in piles.games(allowed, "training"):
         paths.append(path)
         _, players, _ = clips.cut(game, config, rate, config["clip_seconds"])
         for player, count in Counter(players.tolist()).items():
@@ -162,5 +162,10 @@ def run():
             indent=2,
         )
     )
-    stamp.write(folder, snapshot, [weights, record, stood], inputs=[*paths, traded])
+    stamp.write(
+        folder,
+        snapshot,
+        [weights, record, stood],
+        inputs=[*paths, traded, CLEAN / "report.json"],
+    )
     print(f"Saved {folder} after {seconds} s of training")

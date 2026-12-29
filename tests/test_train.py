@@ -74,7 +74,11 @@ def test_opens_only_training_games_and_ranks_everyone(cleaned):
     assert record["players"] == [6, 7, 9, 5]
     assert record["games"] == ["0000000000"]
     inputs = json.loads((run / "stamp.json").read_text())["inputs"]
-    assert set(inputs) == {str(paths[0]), "data/clean/traded.json"}
+    assert set(inputs) == {
+        str(paths[0]),
+        "data/clean/report.json",
+        "data/clean/traded.json",
+    }
 
 
 def test_never_opens_old_team_games(cleaned):
