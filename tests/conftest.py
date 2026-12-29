@@ -12,6 +12,8 @@ training_first = 2026-01-19
 training_last = 2026-03-20
 middle_first = 2026-03-21
 middle_last = 2026-04-01
+last_first = 2026-04-02
+last_last = 2026-04-12
 moments_per_second = 5
 [train]
 clip_seconds = 9

@@ -4,23 +4,25 @@ import math
 import re
 import zlib
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field
 from datetime import date
 from itertools import repeat
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from . import stamp
+from . import piles, stamp
 
 RAW = Path("data/raw")
 ZIP = RAW / "archive.zip"
 CLEAN = Path("data/clean")
 GAME = re.compile(
-    r"NBA-2025-26-all-Tracking/games/([0-9]{4}-[0-9]{2}-[0-9]{2})/(002[0-9]{7})/tracking\.jsonl\.gz"
+    r"NBA-2025-26-all-Tracking/games/([0-9]{4}-[0-9]{2}-[0-9]{2})/(00[245][0-9]{7})/tracking\.jsonl\.gz"
 )
 
 
 def choose(config):
     games = []
+    groups = {name: [] for name in (*piles.NAMES, None)}
     with ZipFile(ZIP) as archive:
         for entry in archive.infolist():
             match = GAME.fullmatch(entry.orig_filename)
@@ -29,22 +31,11 @@ def choose(config):
                 try:
                     games.append((date.fromisoformat(day), number, entry))
                 except ValueError:
-                    continue
+                    groups[None].append((None, number, entry))
     games.sort(key=lambda game: game[:2])
-    for name in ("training", "middle"):
-        first, last = config[name + "_first"], config[name + "_last"]
-        count = config[name + "_games"]
-        if not isinstance(count, int) or count < 1 or first > last:
-            raise ValueError(f"Invalid {name} range or game count")
-        candidates = [game for game in games if first <= game[0] <= last]
-        if count < len(candidates):
-            end = len(candidates) - 1
-            intervals = max(1, count - 1)
-            # Nearest index, taking the earlier game on an exact tie.
-            candidates = [
-                candidates[math.ceil(i * end / intervals - 0.5)] for i in range(count)
-            ]
-        yield name, candidates
+    for game in games:
+        groups[piles.pile(game[1], game[0], config)].append(game)
+    yield from groups.items()
 
 
 def position(item):
@@ -54,7 +45,60 @@ def position(item):
             return x, y
 
 
-def read_periods(stream, number, rate):
+def team_id(archive, entry, side):
+    name = entry.filename.rsplit("/", 1)[0] + "/metadata.json"
+    try:
+        info = archive.getinfo(name)
+        if info.file_size > 1_000_000:
+            raise ValueError("metadata.json too large")
+        with archive.open(info) as source:
+            raw = source.read(1_000_000)
+        team = json.loads(raw)["game"][side + "Team"]["teamId"]
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        RecursionError,
+        BadZipFile,
+        OSError,
+        zlib.error,
+    ):
+        raise ValueError("missing or invalid metadata.json") from None
+    if type(team) is not int:
+        raise ValueError("invalid team ID in metadata.json")
+    return team
+
+
+@dataclass
+class Period:
+    start: int
+    slots: dict = field(default_factory=dict)
+    previous: float | None = None
+    end: int | None = None
+    last_slot: int = 0
+    finish: int = 0
+
+    def record(self, timestamp, rate, clock, ball, players):
+        elapsed = timestamp - self.start
+        if elapsed < 0:
+            raise ValueError("invalid period duration")
+        self.finish = timestamp
+        slot = round(elapsed * rate / 1000)
+        moving = False
+        if clock is not None and math.isfinite(clock):
+            moving = self.previous is not None and clock < self.previous
+            self.previous = clock
+        if moving:
+            self.end = timestamp
+            self.last_slot = slot
+        elif self.end is not None and slot == self.last_slot:
+            # A stopped row must not overwrite the last moving sample.
+            return
+        self.slots[slot] = clock, ball, players
+
+
+def read_periods(stream, number, rate, archive, entry, repairs):
+    teams = {}
     periods = {}
     remaining = 300_000_000
     while line := stream.readline(remaining + 1):
@@ -68,23 +112,41 @@ def read_periods(stream, number, rate):
             raise ValueError("wrong game id")
         period = int(row["period"])
         timestamp = row["timestamp_ms"]
-        start, slots = periods.setdefault(period, (timestamp, {}))
-        elapsed = timestamp - start
-        if not 0 <= elapsed <= 10_800_000:
-            raise ValueError("invalid period duration")
-        slot = round(elapsed * rate / 1000)
+        if period not in periods:
+            periods[period] = Period(timestamp)
         players = {}
-        for side in ("home_players", "away_players"):
-            for player in row[side]:
+        for side in ("home", "away"):
+            for player in row[side + "_players"]:
                 if player["on_court"] is True:
-                    players[int(player["player_id"])] = (
-                        int(player["team_id"]),
-                        position(player),
-                    )
-        slots[slot] = row["game_clock_ms"], position(row["ball"]), players
+                    team = player.get("team_id")
+                    if team is None:
+                        if side not in teams:
+                            teams[side] = team_id(archive, entry, side)
+                        team = teams[side]
+                    players[int(player["player_id"])] = (int(team), position(player))
+        periods[period].record(
+            timestamp, rate, row["game_clock_ms"], position(row["ball"]), players
+        )
     if not periods:
         raise ValueError("no period rows")
-    return periods
+    if teams:
+        repairs.append("restored team IDs from metadata.json")
+    kept = {}
+    for period, recording in periods.items():
+        if recording.end is None:
+            if recording.finish - recording.start >= 600_000:
+                repairs.append(f"dropped period {period}: clock never moves")
+            continue
+        if recording.end - recording.start > 10_800_000:
+            raise ValueError("invalid period duration")
+        if recording.finish - recording.end >= 600_000:
+            repairs.append(f"trimmed period {period} after clock stopped")
+        kept[period] = {
+            i: v for i, v in recording.slots.items() if i <= recording.last_slot
+        }
+    if not kept:
+        raise ValueError("clock never moves")
+    return kept
 
 
 def interpolate(values, period, steps):
@@ -107,7 +169,7 @@ def arrays(periods, steps):
 
     teams = {}
     length = 0
-    for _, slots in periods.values():
+    for slots in periods.values():
         length += max(slots) + 1
         for _, _, lineup in slots.values():
             for player, (team, _) in lineup.items():
@@ -120,7 +182,7 @@ def arrays(periods, steps):
     ball = np.full((length, 2), np.nan, dtype=np.float32)
     players = np.full((len(index), length, 2), np.nan, dtype=np.float32)
     offset = 0
-    for p, (_, slots) in periods.items():
+    for p, slots in periods.items():
         size = max(slots) + 1
         period[offset : offset + size] = p
         for slot, (ms, xy, lineup) in slots.items():
@@ -153,6 +215,7 @@ def save(game, config):
 
     day, number, entry = game
     rate = config["moments_per_second"]
+    repairs = []
     try:
         if entry.compress_size > 50_000_000:
             raise ValueError("packed size exceeds 50 MB")
@@ -161,7 +224,7 @@ def save(game, config):
             archive.open(entry) as packed,
             gzip.open(packed) as stream,
         ):
-            periods = read_periods(stream, number, rate)
+            periods = read_periods(stream, number, rate, archive, entry, repairs)
         data = arrays(periods, math.floor(rate * config["longest_gap_seconds"]))
     except (
         BadZipFile,
@@ -174,18 +237,26 @@ def save(game, config):
         AttributeError,
         OverflowError,
         RuntimeError,
+        IndexError,
     ) as error:
-        return " ".join(str(error).splitlines())[:120] or "invalid tracking"
+        return (
+            " ".join(str(error).splitlines())[:120] or "invalid tracking",
+            repairs,
+            False,
+        )
     path = CLEAN / f"{number}.npz"
     temp = path.with_suffix(".npz.tmp")
     with temp.open("wb") as file:
         np.savez(file, game_id=number, date=day.isoformat(), **data)
     temp.replace(path)
+    return None, repairs, len(periods) < 4
 
 
 def run():
     snapshot = stamp.start(
-        "clean", [Path(__file__), Path(stamp.__file__)], (RAW, "download")
+        "clean",
+        [Path(__file__), Path(stamp.__file__), Path(piles.__file__)],
+        (RAW, "download"),
     )
     config = snapshot["settings"]
     rate = config["moments_per_second"]
@@ -195,18 +266,15 @@ def run():
         or not 0 <= config["longest_gap_seconds"] < float("inf")
     ):
         raise ValueError("Invalid clean sampling rate or gap")
-    if (
-        config["training_first"] <= config["middle_last"]
-        and config["middle_first"] <= config["training_last"]
-    ):
-        raise ValueError("Training and middle dates overlap")
+    piles.validate(config)
     try:
         ranges = dict(choose(config))
     except BadZipFile:
         raise ValueError("Invalid archive.zip") from None
+    left_out = [number for _, number, _ in ranges.pop(None)]
     games = [game for group in ranges.values() for game in group]
     chosen = {number for _, number, _ in games}
-    if len(chosen) != len(games):
+    if len(chosen.union(left_out)) != len(games) + len(left_out):
         raise ValueError("Duplicate game ID selected")
     CLEAN.mkdir(parents=True, exist_ok=True)
     (CLEAN / "stamp.json").unlink(missing_ok=True)
@@ -215,29 +283,49 @@ def run():
             path.unlink()
     outputs = []
     summary = []
-    skipped = []
+    details = []
+    report = {"left_out": left_out}
     empty = []
     with ProcessPoolExecutor(max_workers=6) as pool:
         results = pool.map(save, games, repeat(config))
         for name, group in ranges.items():
-            before = len(outputs)
-            for (_, number, _), error in zip(group, results):
+            saved = []
+            short = []
+            repaired = {}
+            refused = {}
+            report[name] = {
+                "saved": saved,
+                "short": short,
+                "repaired": repaired,
+                "refused": refused,
+            }
+            for (_, number, _), (error, repairs, is_short) in zip(group, results):
                 path = CLEAN / f"{number}.npz"
                 if error:
                     path.unlink(missing_ok=True)
-                    skipped.append(f"{number}: {error}")
-                else:
-                    outputs.append(path)
-            saved = len(outputs) - before
-            requested = config[name + "_games"]
+                    refused[number] = error
+                    details.append(f"{number}: refused: {error}")
+                    continue
+                outputs.append(path)
+                saved.append(number)
+                if is_short:
+                    short.append(number)
+                if repairs:
+                    repaired[number] = repairs
+                    details.extend(f"{number}: {repair}" for repair in repairs)
             summary.append(
-                f"{name}: {saved} saved of {requested} requested ({len(group)} selected)"
+                f"{name}: {len(saved)} saved of {len(group)}, {len(short)} short"
             )
-            if not saved:
+            if not saved and name in ("training", "middle"):
                 empty.append(name)
+    details.extend(f"{number}: left out" for number in left_out)
+    path = CLEAN / "report.json"
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(report, indent=2))
+    temp.replace(path)
     if empty:
         raise ValueError(
-            "; ".join([f"No usable games in {', '.join(empty)}", *summary, *skipped])
+            "; ".join([f"No usable games in {', '.join(empty)}", *summary, *details])
         )
-    stamp.write(CLEAN, snapshot, outputs)
-    print(*summary, *skipped, sep="\n")
+    stamp.write(CLEAN, snapshot, [*outputs, path])
+    print(*summary, *details, sep="\n")

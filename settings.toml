@@ -6,10 +6,10 @@ sha256 = "2450b2fafb66698b39a89592c6ac3767c7ba0c3e4581b1a65042041e0f7ea0b0"
 [clean]
 training_first = 2026-01-19
 training_last = 2026-03-20
-training_games = 60
 middle_first = 2026-03-21
 middle_last = 2026-04-01
-middle_games = 20
+last_first = 2026-04-02
+last_last = 2026-04-12
 moments_per_second = 5
 longest_gap_seconds = 1.2
 

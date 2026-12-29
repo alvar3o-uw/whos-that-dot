@@ -35,7 +35,9 @@ def row(ms, x, period=1):
 
 
 def game(archive, day, number, rows=None):
-    lines = [json.dumps(dict(r, game_id=number)) for r in rows or [row(0, 1)]]
+    lines = [
+        json.dumps(dict(r, game_id=number)) for r in rows or [row(0, 1), row(200, 2)]
+    ]
     archive.writestr(
         f"{ROOT}/{day}/{number}/tracking.jsonl.gz",
         gzip.compress("\n".join(lines).encode()),
@@ -44,7 +46,7 @@ def game(archive, day, number, rows=None):
 
 @pytest.fixture
 def archive(tmp_path, monkeypatch):
-    config = SETTINGS.read_text().replace("training_games = 60", "training_games = 3")
+    config = SETTINGS.read_text()
     monkeypatch.chdir(tmp_path)
     SETTINGS.write_text(config)
     ZIP.parent.mkdir(parents=True)
@@ -88,6 +90,7 @@ def test_whole_game(archive):
             row(3800, 14),
             dict(row(4000, 20), phase="interval"),
             row(5000, 25, 2),
+            row(5200, 26, 2),
         ],
     )
     clean(archive)
@@ -95,12 +98,13 @@ def test_whole_game(archive):
     with np.load(CLEAN / f"{FIRST}.npz", allow_pickle=False) as data:
         assert data["game_id"].item() == FIRST
         assert data["date"].item() == "2026-01-19"
-        np.testing.assert_equal(data["period"], [1] * 15 + [2])
+        np.testing.assert_equal(data["period"], [1] * 15 + [2, 2])
         np.testing.assert_allclose(
-            data["clock"], [9, 8.8, 8.6, 8.4, 8.2, 8, 7.8, 7.6] + [nan] * 6 + [6.2, 5]
+            data["clock"],
+            [9, 8.8, 8.6, 8.4, 8.2, 8, 7.8, 7.6] + [nan] * 6 + [6.2, 5, 4.8],
         )
-        x = [0, 1, 2, 3, 4, 5, 6, 7] + [nan] * 6 + [14, 25]
-        seen = [True, True] + [False] * 5 + [True] + [False] * 6 + [True, True]
+        x = [0, 1, 2, 3, 4, 5, 6, 7] + [nan] * 6 + [14, 25, 26]
+        seen = [True, True] + [False] * 5 + [True] + [False] * 6 + [True] * 3
         np.testing.assert_equal(
             data["ball"], [[2, v] if np.isfinite(v) else [nan, nan] for v in x]
         )
@@ -133,8 +137,12 @@ def test_choice_and_cleanup(archive):
     (CLEAN / "old.npz").touch()
     (CLEAN / "keep").touch()
     output = clean(archive).lower()
-    assert "middle" in output and "2" in output and "20" in output
+    assert "middle: 2 saved of 2" in output
+    assert "training: 5 saved of 5" in output
     assert {p.stem for p in CLEAN.glob("*.npz")} == {
+        FIRST,
+        "0020000003",
+        "0020000010",
         "0020000005",
         "0020000002",
         "0020000004",
@@ -155,7 +163,7 @@ def test_unusable(archive):
     )
     output = clean(archive)
     assert "0020000002" in output and "0020000004" in output
-    assert {p.stem for p in CLEAN.glob("*.npz")} == {FIRST, LAST}
+    assert {p.stem for p in CLEAN.glob("*.npz")} == {FIRST, LAST, "0020000003"}
 
 
 def test_empty_range(archive):
@@ -240,3 +248,106 @@ def test_shared_games(archive, first, last, error):
         "stamp.json": b"old",
         "old.npz": b"old",
     }
+
+
+def test_report(archive):
+    game(
+        archive,
+        "2026-01-19",
+        FIRST,
+        [row(0, 1), row(200, 2), dict(row(400, 3), game_clock_ms=9800), row(600, 4, 2)],
+    )
+    game(
+        archive,
+        "2026-04-12",
+        "0020000010",
+        [row(t, 1, p) for p in range(1, 5) for t in (0, 200)],
+    )
+    game(archive, "2026-01-19", "0040000001")
+    game(
+        archive,
+        "2026-04-15",
+        "0050000001",
+        [row(0, 1), dict(row(13380000, 1), game_clock_ms=10000)],
+    )
+    game(archive, "2026-04-13", "0020000011")
+    output = clean(archive)
+    assert "playoffs: 1 saved of 2, 1 short" in output
+    assert "0050000001" in output and "clock never moves" in output
+    assert "0020000011" in output
+    report = CLEAN / "report.json"
+    assert str(report) in stamp.check(CLEAN, "clean").outputs
+    data = json.loads(report.read_text())
+    assert data["training"] == {
+        "saved": [FIRST],
+        "short": [FIRST],
+        "repaired": {},
+        "refused": {},
+    }
+    assert data["middle"]["saved"] == [LAST]
+    assert data["last"]["saved"] == ["0020000010"]
+    assert data["last"]["short"] == []
+    assert data["playoffs"]["saved"] == ["0040000001"]
+    assert "clock never moves" in data["playoffs"]["refused"]["0050000001"]
+    assert data["left_out"] == ["0020000011"]
+    with np.load(CLEAN / f"{FIRST}.npz") as saved:
+        np.testing.assert_equal(saved["clock"], [10, np.float32(9.8)])
+
+
+def test_repairs(archive):
+    rows = [
+        row(0, 1),
+        dict(row(200, 2), game_clock_ms=None),
+        row(400, 3),
+        dict(row(600400, 4), game_clock_ms=9600),
+        dict(row(14000000, 5), game_clock_ms=9600),
+    ]
+    for moment in rows:
+        for side in ("home_players", "away_players"):
+            moment[side][0]["team_id"] = None
+    game(archive, "2026-01-19", FIRST, rows)
+    archive.writestr(
+        f"{ROOT}/2026-01-19/{FIRST}/metadata.json",
+        json.dumps({"game": {"homeTeam": {"teamId": 41}, "awayTeam": {"teamId": 52}}}),
+    )
+    output = clean(archive)
+    repairs = json.loads((CLEAN / "report.json").read_text())["training"]["repaired"][
+        FIRST
+    ]
+    assert len(repairs) == 2
+    for word in ("team", "clock"):
+        assert any(word in repair and repair in output for repair in repairs)
+    assert FIRST in output
+    with np.load(CLEAN / f"{FIRST}.npz") as saved:
+        assert dict(zip(saved["player_ids"], saved["team_ids"])) == {7: 41, 9: 52}
+        np.testing.assert_equal(saved["players"][0, :, 0], [1, 2, 3])
+
+
+@pytest.mark.parametrize(
+    "metadata", [None, b" " * 1000001, b"{", b'{"game":{"homeTeam":{"teamId":1.5}}}']
+)
+def test_bad_metadata(archive, metadata):
+    game(archive, "2026-01-19", FIRST)
+    moment = row(0, 1)
+    moment["home_players"][0]["team_id"] = None
+    game(archive, "2026-04-02", "0020000010", [moment, row(200, 2)])
+    if metadata is not None:
+        archive.writestr(f"{ROOT}/2026-04-02/0020000010/metadata.json", metadata)
+    output = clean(archive)
+    assert "metadata.json" in output and "0020000010" in output
+    assert not (CLEAN / "0020000010.npz").exists()
+
+
+@pytest.mark.parametrize(
+    "key,value,error",
+    [("last_first", "2026-04-01", "overlap"), ("middle_last", "2026-03-20", "Invalid")],
+)
+def test_invalid_dates(archive, key, value, error):
+    import re
+
+    SETTINGS.write_text(
+        re.sub(rf"{key} = .*", f"{key} = {value}", SETTINGS.read_text())
+    )
+    game(archive, "2026-01-19", FIRST)
+    assert error.lower() in clean(archive, 1).lower()
+    assert not CLEAN.exists()
