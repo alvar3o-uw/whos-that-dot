@@ -3,7 +3,7 @@
 import json
 import subprocess
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -11,7 +11,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from . import clips, stamp
+from . import clips, piles, places, stamp
 
 CLEAN = Path("data/clean")
 
@@ -44,18 +44,20 @@ def device():
     return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
-def games(outputs, first, last):
-    """Yield the path and arrays of each cleaned game in a date range."""
-    for path in sorted(map(Path, outputs)):
-        with np.load(path, allow_pickle=False) as file:
-            if str(first) <= file["date"].item() <= str(last):
-                yield path, dict(file)
+def rank(whole_clips, config):
+    """List everyone with enough games and time, most seconds first, ties by ID.
 
-
-def most_used(whole_clips, count):
-    """List the players with the most clips that don't overlap, ties by ID."""
-    ranked = sorted(whole_clips.items(), key=lambda item: (-item[1], item[0]))
-    return [player for player, _ in ranked[:count]]
+    whole_clips holds each player's count of clips that don't overlap, per game.
+    """
+    totals = {}
+    for player, counts in whole_clips.items():
+        seconds = sum(counts) * config["clip_seconds"]
+        if (
+            len(counts) >= config["fewest_games"]
+            and seconds >= config["fewest_minutes"] * 60
+        ):
+            totals[player] = seconds
+    return sorted(totals, key=lambda player: (-totals[player], player))
 
 
 def load(run):
@@ -93,34 +95,46 @@ def fit(network, inputs, answers, config):
 def run():
     snapshot = stamp.start(
         "train",
-        [Path(__file__), Path(clips.__file__), Path(stamp.__file__)],
+        [Path(__file__)]
+        + [Path(module.__file__) for module in (clips, piles, places, stamp)],
         (CLEAN, "clean"),
     )
     config = snapshot["settings"]
     cleaning = stamp.settings("clean")
     rate = cleaning["moments_per_second"]
-    paths, found, labels, whole = [], [], [], Counter()
-    for path, game in games(
-        snapshot["inputs"], cleaning["training_first"], cleaning["training_last"]
-    ):
+    # Nobody trains on a game a traded player played for his old team.
+    traded = CLEAN / "traded.json"
+    old = set(json.loads(traded.read_text())["games"])
+    allowed = [path for path in snapshot["inputs"] if Path(path).stem not in old]
+    paths, found, labels, whole = [], [], [], defaultdict(list)
+    for path, game in piles.games(allowed, "training"):
         paths.append(path)
         _, players, _ = clips.cut(game, config, rate, config["clip_seconds"])
-        whole.update(players.tolist())
+        for player, count in Counter(players.tolist()).items():
+            whole[player].append(count)
         moments, players, _ = clips.cut(
             game, config, rate, config["training_step_seconds"]
         )
         found.append(moments)
         labels.append(players)
-    listed = most_used(whole, config["players"])
+    listed = rank(whole, config)
     if not listed:
-        raise ValueError("No usable training clips. Run whos-that-dot clean")
+        raise ValueError("No player has enough training games and minutes")
     place = {player: i for i, player in enumerate(listed)}
     labels = np.array([place.get(p, -1) for p in np.concatenate(labels).tolist()])
     chosen = labels >= 0
     where = device()
-    inputs = torch.from_numpy(np.concatenate(found)[chosen]).to(where)
-    answers = torch.from_numpy(labels[chosen]).to(where)
-    print(f"Training on {len(answers)} clips from {len(paths)} games ({where.type})")
+    moments, labels = np.concatenate(found)[chosen], labels[chosen]
+    tables = {
+        str(feet): places.count(moments, labels, len(listed), feet)
+        for feet in config["square_feet"]
+    }
+    inputs = torch.from_numpy(moments).to(where)
+    answers = torch.from_numpy(labels).to(where)
+    print(
+        f"Training on {len(answers)} clips of {len(listed)} players from "
+        f"{len(paths)} games, {len(old)} old-team games left out ({where.type})"
+    )
 
     torch.manual_seed(config["random_start"])
     network = Network(config["network_size"], len(listed)).to(where)
@@ -131,11 +145,14 @@ def run():
     folder = Path("runs") / datetime.now().strftime("%Y-%m-%d-%H%M%S")
     folder.mkdir(parents=True)
     weights, record = folder / "weights.pt", folder / "run.json"
+    stood = folder / "places.npz"
+    np.savez_compressed(stood, **tables)
     torch.save({k: v.cpu() for k, v in network.state_dict().items()}, weights)
     record.write_text(
         json.dumps(
             {
                 "players": listed,
+                "games": [path.stem for path in paths],
                 "settings": config,
                 "code_version": code_version(),
                 "clips": len(answers),
@@ -145,5 +162,10 @@ def run():
             indent=2,
         )
     )
-    stamp.write(folder, snapshot, [weights, record], inputs=paths)
+    stamp.write(
+        folder,
+        snapshot,
+        [weights, record, stood],
+        inputs=[*paths, traded, CLEAN / "report.json"],
+    )
     print(f"Saved {folder} after {seconds} s of training")

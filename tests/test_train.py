@@ -45,18 +45,87 @@ def test_learns_two_players_who_move_differently(cleaned):
     assert record["code_version"]
 
 
-def test_uses_only_training_dates_and_the_most_used_players(cleaned):
+def newest():
+    [run] = Path("runs").iterdir()
+    return run, json.loads((run / "run.json").read_text())
+
+
+def change_setting(old, new):
+    settings = Path("settings.toml")
+    assert old in settings.read_text()
+    settings.write_text(settings.read_text().replace(old, new))
+
+
+def test_opens_only_training_games_and_ranks_everyone(cleaned):
     shorter = CALM.copy()
     shorter[300:] = np.nan
     training = made_up_game({9: CALM, 5: shorter, 7: CIRCLING, 6: CALM})
-    middle = made_up_game({1: CALM, 2: CIRCLING})
-    paths = cleaned([("2026-03-20", training), ("2026-03-21", middle)])
+    paths = cleaned(
+        [
+            ("2026-03-20", training),
+            ("2026-03-21", None),
+            ("2026-04-02", None),
+            ("2026-03-20", None, "0040000001"),
+        ]
+    )
     train()
-    [run] = Path("runs").iterdir()
-    # 6, 7 and 9 tie on usable seconds; the two lowest IDs win.
-    assert json.loads((run / "run.json").read_text())["players"] == [6, 7]
+    run, record = newest()
+    # 6, 7 and 9 tie on usable seconds, so their IDs decide.
+    assert record["players"] == [6, 7, 9, 5]
+    assert record["games"] == ["0000000000"]
     inputs = json.loads((run / "stamp.json").read_text())["inputs"]
-    assert list(inputs) == [str(paths[0])]
+    assert set(inputs) == {
+        str(paths[0]),
+        "data/clean/report.json",
+        "data/clean/traded.json",
+    }
+
+
+def test_never_opens_old_team_games(cleaned):
+    game = made_up_game({7: CALM, 9: CIRCLING})
+    cleaned([("2026-01-19", None), ("2026-01-20", game)], old=["0000000000"])
+    assert "1 old-team games left out" in train()
+    assert newest()[1]["games"] == ["0000000001"]
+
+
+def test_needs_enough_games_and_minutes(cleaned):
+    change_setting("fewest_games = 1", "fewest_games = 15")
+    change_setting("fewest_minutes = 0", "fewest_minutes = 50")
+    # 24 clips in 13 games and 11 in two make 334, just over 50 minutes.
+    # Player 3 gets 336 clips, but in 14 games.
+    moments, last = 1 + 24 * 45, 1 + 11 * 45
+    track = wander(0, 0, moments)
+    games = []
+    for i in range(15):
+        enough, one_less = track.copy(), track.copy()
+        if i >= 13:
+            enough[last:] = np.nan
+            one_less[last - (i == 14) :] = np.nan
+        tracks = {7: enough, 8: one_less, 9: track}
+        if i < 14:
+            tracks[3] = track
+        games.append(("2026-02-01", made_up_game(tracks, moments)))
+    cleaned(games)
+    train()
+    assert newest()[1]["players"] == [9, 7]
+
+
+def test_saves_where_each_player_stood(cleaned):
+    cleaned([("2026-01-19", made_up_game({7: CALM, 9: CALM - [30, 0]}))])
+    train()
+    run, record = newest()
+    with np.load(run / "places.npz") as saved:
+        tables = dict(saved)
+    assert set(tables) == {"3", "5", "8"}
+    for table in tables.values():
+        assert len(table) == 2
+        assert table.sum() == record["clips"] * 45
+        # They never stood in the same square.
+        assert not (table[0] * table[1]).any()
+    stamp.check(run, "train")
+    (run / "places.npz").write_bytes(b"changed")
+    with pytest.raises(stamp.Stale, match="whos-that-dot train$"):
+        stamp.check(run, "train")
 
 
 def test_refuses_to_train_without_training_games(cleaned):

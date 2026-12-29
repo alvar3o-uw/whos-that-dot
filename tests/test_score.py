@@ -34,19 +34,71 @@ def test_scores_only_listed_players_with_enough_clips(cleaned):
             ("2026-03-21", made_up_game({3: CALM, 9: short, 7: enough})),
             # Here 7 moves like 9, so only 9 is named right.
             ("2026-04-01", made_up_game({9: wander(2, 500), 7: wander(2, 1500)})),
-            ("2026-04-02", made_up_game({7: CALM, 9: CIRCLING})),
+            ("2026-04-02", None),
+            ("2026-03-21", None, "0040000001"),
         ]
     )
     call("train")
     output = call("score")
-    assert output.count("\n") == 1
-    assert "66.7%" in output
-    assert "3 player-games" in output
-    assert "chance 50%" in output
-    assert "rough" in output.lower()
+    network = "3 player-games, chance 50.0%): network 66.7%, spots-only rival"
+    assert output.count(network) == 2
+    [run] = Path("runs").iterdir()
+    assert run.name in output
+    saved = json.loads((run / "score.json").read_text())
+    for name in ("headline", "whole_list"):
+        assert saved[name]["network"] == pytest.approx(2 / 3)
+        assert saved[name]["player_games"] == 3
+        assert saved[name]["players"] == 2
+
+
+def test_headline_ignores_players_after_the_first(cleaned):
+    shorter = wander(4)
+    shorter[500:] = np.nan
+    training = made_up_game({7: CALM, 9: wander(2.5), 3: shorter})
+    # Here 9 moves like 3, who is third on the list.
+    middle = made_up_game({9: wander(4, 1000), 3: wander(4, 500)})
+    cleaned([("2026-03-20", training), ("2026-03-21", middle)])
+    call("train")
+    call("score")
     [run] = Path("runs").iterdir()
     saved = json.loads((run / "score.json").read_text())
-    assert saved == {"score": pytest.approx(2 / 3), "player_games": 3}
+    headline, whole = saved["headline"], saved["whole_list"]
+    assert (headline["players"], headline["player_games"]) == (2, 1)
+    assert (whole["players"], whole["player_games"]) == (3, 2)
+    assert headline["network"] == 1
+    assert whole["network"] == 0.5
+
+
+def test_rival_headline_ignores_players_after_the_first(cleaned):
+    shorter = CALM - [30, 0]
+    shorter[500:] = np.nan
+    training = made_up_game({7: CALM, 9: CALM - [15, 0], 3: shorter})
+    # Here 9 stands where 3 did, but among the first two he is nearest himself.
+    middle = made_up_game({9: CALM - [30, 0]})
+    cleaned([("2026-03-20", training), ("2026-03-21", middle)])
+    call("train")
+    call("score")
+    [run] = Path("runs").iterdir()
+    saved = json.loads((run / "score.json").read_text())
+    assert saved["headline"]["spots_only"] == 1
+    assert saved["whole_list"]["spots_only"] == 0
+
+
+def test_names_the_best_square_size(cleaned):
+    settings = Path("settings.toml")
+    text = settings.read_text()
+    # One 100 ft square holds everybody, so it can only name the first player.
+    settings.write_text(text.replace("[3, 5, 8]", "[100, 3]"))
+    game = made_up_game({7: CALM, 9: CALM - [30, 0]})
+    cleaned([("2026-03-20", game), ("2026-03-21", game)])
+    call("train")
+    output = call("score")
+    assert output.count("spots-only rival 100.0%") == 2
+    assert "3 ft squares" in output
+    [run] = Path("runs").iterdir()
+    saved = json.loads((run / "score.json").read_text())
+    assert saved["square_feet"] == 3
+    assert saved["headline_by_square_feet"] == {"100": 0.5, "3": 1}
 
 
 def test_uses_only_the_first_ten_clips(cleaned):
@@ -54,7 +106,7 @@ def test_uses_only_the_first_ten_clips(cleaned):
     changes[TEN_CLIPS:] = wander(0, 1000, 1200)[TEN_CLIPS:]
     cleaned([TRAINING, ("2026-03-21", made_up_game({9: changes}, 1200))])
     call("train")
-    assert "100.0%" in call("score")
+    assert "network 100.0%" in call("score")
 
 
 def test_scores_the_newest_run(cleaned):
