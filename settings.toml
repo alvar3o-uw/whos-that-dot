@@ -36,7 +36,7 @@ learning_rate = 0.001
 random_start = 42 # Fixed seed for repeatable trials
 
 [choice]
-version = "base" # What train and score use when no version is named
+version = "longer" # What train and score use when no version is named
 
 # Each version changes only what it names. "base" is [train] as it stands.
 [versions.other-start]
@@ -61,3 +61,9 @@ layers = 4
 width = 240
 layers = 4
 steps = 12000
+
+[versions.half-games] # The winner on every second game; measured, never picked
+width = 240
+layers = 4
+steps = 12000
+every_game = 2
