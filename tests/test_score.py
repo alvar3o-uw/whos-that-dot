@@ -12,9 +12,10 @@ TRAINING = ("2026-03-20", made_up_game({7: CALM, 9: CIRCLING}))
 TEN_CLIPS = 1 + 10 * 45
 
 
-def call(command, status=0):
+def call(command, status=0, version=None):
+    named = ["--version", version] if version else []
     result = subprocess.run(
-        ["whos-that-dot", command], check=False, capture_output=True, text=True
+        ["whos-that-dot", command, *named], check=False, capture_output=True, text=True
     )
     assert result.returncode == status, result.stderr
     if status:
@@ -153,3 +154,38 @@ def test_ignores_unlisted_middle_game(cleaned):
     call("train")
     game.with_name("backup.npz").write_bytes(game.read_bytes())
     assert "2 player-games" in call("score")
+
+
+def test_saves_each_guess(cleaned):
+    shorter = wander(4)
+    shorter[500:] = np.nan
+    training = made_up_game({7: CALM, 9: wander(2.5), 3: shorter})
+    # Here 9 moves like 3, who is third on the list and can't be a first guess.
+    middle = made_up_game({9: wander(4, 1000), 3: wander(4, 500)})
+    cleaned([("2026-03-20", training), ("2026-03-21", middle)])
+    call("train")
+    call("score")
+    [run] = Path("runs").iterdir()
+    guesses = json.loads((run / "score.json").read_text())["guesses"]
+    assert sorted(guesses, key=lambda guess: guess["player"]) == [
+        {"game": "0000000001", "player": 3, "first": None, "all": 3},
+        {"game": "0000000001", "player": 9, "first": 9, "all": 3},
+    ]
+
+
+def test_scores_the_named_version(cleaned):
+    # 460 usable moments hold ten 9-second clips and fifteen of 6 seconds, but
+    # one player has 451 in two stretches: nine of 9 seconds, still fifteen of 6.
+    split = wander(0, 1000)
+    split[1 + 210 : 240] = np.nan
+    split[240 + 241 :] = np.nan
+    cleaned([TRAINING, ("2026-03-21", made_up_game({7: split, 9: CIRCLING}))])
+    call("train", version="shorter")
+    call("train")
+    for version, player_games in (("shorter", 2), ("base", 1)):
+        output = call("score", version=version)
+        assert f"{version}, middle pile, 90 s" in output
+        assert f"({player_games} player-games" in output
+    message = "Run whos-that-dot train --version half\n"
+    assert call("score", 1, "half").endswith(message)
+    assert "nonsense" in call("score", 1, "nonsense")

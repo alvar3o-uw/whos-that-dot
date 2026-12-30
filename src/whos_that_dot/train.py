@@ -1,4 +1,4 @@
-"""Train a tiny network to tell which player a clip shows."""
+"""Train a network to tell which player a clip shows."""
 
 import json
 import subprocess
@@ -14,30 +14,85 @@ from torch import nn
 from . import clips, piles, places, stamp
 
 CLEAN = Path("data/clean")
+FEATURES = 12
 
 
 class Network(nn.Module):
     """Score every listed player for each clip."""
 
-    def __init__(self, size, players):
+    def __init__(self, config, moments, players):
         super().__init__()
-        self.layers = nn.Sequential(
-            nn.Conv1d(10, size, 5, padding=2),
-            nn.ReLU(),
-            nn.Conv1d(size, size, 5, stride=2, padding=2),
-            nn.ReLU(),
-            nn.Conv1d(size, 2 * size, 5, stride=2, padding=2),
-            nn.ReLU(),
-        )
-        self.scores = nn.Linear(2 * size, players)
+        width = config["width"]
+        if config["design"] == "transformer":
+            self.layers = Transformer(width, config["layers"], moments)
+            found = width
+        elif config["design"] == "convolution":
+            self.layers = nn.Sequential(
+                nn.Conv1d(FEATURES, width, 5, padding=2),
+                nn.ReLU(),
+                nn.Conv1d(width, width, 5, stride=2, padding=2),
+                nn.ReLU(),
+                nn.Conv1d(width, 2 * width, 5, stride=2, padding=2),
+                nn.ReLU(),
+            )
+            found = 2 * width
+        else:
+            raise ValueError(f"Unknown design: {config['design']}")
+        self.scores = nn.Sequential(nn.Dropout(0.2), nn.Linear(found, players))
 
-    def forward(self, clip):
-        moved = torch.zeros_like(clip)
-        moved[:, 1:] = clip[:, 1:] - clip[:, :-1]
-        from_ball = clip[..., :2] - clip[..., 2:]
-        # Feet to numbers near 1; feet per moment are already small.
-        inputs = torch.cat([clip / 15, moved, from_ball / 15], dim=-1)
-        return self.scores(self.layers(inputs.transpose(1, 2)).mean(dim=2))
+    def forward(self, clips):
+        inputs = features(clips).transpose(1, 2)
+        return self.scores(self.layers(inputs).mean(dim=2))
+
+
+class Transformer(nn.Module):
+    """Halve the moments, then let each one look at all the others."""
+
+    def __init__(self, width, layers, moments):
+        super().__init__()
+        self.shorten = nn.Sequential(
+            nn.Conv1d(FEATURES, width, 3, padding=1),
+            nn.GELU(),
+            nn.Conv1d(width, width, 3, stride=2, padding=1),
+            nn.GELU(),
+        )
+        # Learned marks that tell the network where in the clip a moment is.
+        self.order = nn.Parameter(torch.randn(1, (moments + 1) // 2, width) * 0.02)
+        layer = nn.TransformerEncoderLayer(
+            width, 6, 2 * width, 0.1, batch_first=True, norm_first=True
+        )
+        self.compare = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
+
+    def forward(self, inputs):
+        moments = self.shorten(inputs).transpose(1, 2)
+        return self.compare(moments + self.order).transpose(1, 2)
+
+
+def features(clips):
+    """Describe each moment by places, speeds and the gap between dot and ball."""
+    speeds = torch.diff(clips, dim=1, prepend=clips[:, :1])
+    gap = clips[..., :2] - clips[..., 2:]
+    # Feet to numbers near 1; feet per moment are already small.
+    middle, spread = clips.new_tensor([27, 0] * 2), clips.new_tensor([15, 12] * 2)
+    return torch.cat(
+        [
+            (clips - middle) / spread,
+            speeds,
+            gap / 15,
+            gap.norm(dim=-1, keepdim=True) / 10,
+            speeds[..., :2].norm(dim=-1, keepdim=True),
+        ],
+        dim=-1,
+    )
+
+
+def nudge(clips):
+    """Shift and stretch dot and ball together, with an inch of wobble."""
+    shape = len(clips), 1, 2
+    shift = 2 * torch.rand(shape, device=clips.device) - 1
+    stretch = 1 + 0.06 * (torch.rand(shape, device=clips.device) - 0.5)
+    wobble = 0.08 * torch.randn_like(clips)
+    return clips * stretch.repeat(1, 1, 2) + shift.repeat(1, 1, 2) + wobble
 
 
 def device():
@@ -48,10 +103,11 @@ def rank(whole_clips, config):
     """List everyone with enough games and time, most seconds first, ties by ID.
 
     whole_clips holds each player's count of clips that don't overlap, per game.
+    Every version counts the same length, so all of them get the same list.
     """
     totals = {}
     for player, counts in whole_clips.items():
-        seconds = sum(counts) * config["clip_seconds"]
+        seconds = sum(counts) * config["list_clip_seconds"]
         if (
             len(counts) >= config["fewest_games"]
             and seconds >= config["fewest_minutes"] * 60
@@ -63,7 +119,7 @@ def rank(whole_clips, config):
 def load(run):
     """Return a saved run's network and player list."""
     record = json.loads((run / "run.json").read_text())
-    network = Network(record["settings"]["network_size"], len(record["players"]))
+    network = Network(record["settings"], record["moments"], len(record["players"]))
     weights = torch.load(run / "weights.pt", map_location="cpu", weights_only=True)
     network.load_state_dict(weights)
     return network.eval(), record["players"]
@@ -81,23 +137,46 @@ def code_version():
 
 def fit(network, inputs, answers, config):
     """Train for a fixed number of steps and return the last loss."""
-    optimizer = torch.optim.AdamW(network.parameters(), config["learning_rate"])
-    for _ in range(config["steps"]):
-        picks = torch.randint(len(answers), (config["batch_size"],))
-        picks = picks.to(answers.device)
-        loss = nn.functional.cross_entropy(network(inputs[picks]), answers[picks])
+    steps, warm_up = config["steps"], config["steps"] / 30
+    optimizer = torch.optim.AdamW(
+        network.parameters(), config["learning_rate"], weight_decay=0.05
+    )
+    # Start gently, then shrink the steps so the network settles.
+    pace = torch.optim.lr_scheduler.LambdaLR(
+        optimizer,
+        lambda step: min(1, (step + 1) / warm_up) * max(0.02, 1 - step / steps),
+    )
+    # Draw players with fewer clips a bit more often than their share.
+    shares = 1 / torch.bincount(answers.cpu()).double().sqrt()
+    edges = shares[answers.cpu()].cumsum(0)
+    began = time.monotonic()
+    for step in range(1, steps + 1):
+        drawn = torch.rand(config["batch_size"], dtype=torch.double) * edges[-1]
+        picks = torch.searchsorted(edges, drawn).to(answers.device)
+        clips_now = inputs[picks]
+        if config["nudge"]:
+            clips_now = nudge(clips_now)
+        loss = nn.functional.cross_entropy(
+            network(clips_now), answers[picks], label_smoothing=0.05
+        )
         optimizer.zero_grad()
         loss.backward()
+        nn.utils.clip_grad_norm_(network.parameters(), 1)
         optimizer.step()
+        pace.step()
+        if step % 500 == 0:
+            seconds = time.monotonic() - began
+            print(f"Step {step} of {steps}, loss {loss:.2f}, {seconds:.0f} s")
     return loss.item()
 
 
-def run():
+def run(version=None):
     snapshot = stamp.start(
         "train",
         [Path(__file__)]
         + [Path(module.__file__) for module in (clips, piles, places, stamp)],
         (CLEAN, "clean"),
+        version,
     )
     config = snapshot["settings"]
     cleaning = stamp.settings("clean")
@@ -106,21 +185,22 @@ def run():
     traded = CLEAN / "traded.json"
     old = set(json.loads(traded.read_text())["games"])
     allowed = [path for path in snapshot["inputs"] if Path(path).stem not in old]
-    paths, found, labels, whole = [], [], [], defaultdict(list)
+    list_rules = {**config, "clip_seconds": config["list_clip_seconds"]}
+    opened, whole = [], defaultdict(list)
     for path, game in piles.games(allowed, "training"):
-        paths.append(path)
-        _, players, _ = clips.cut(game, config, rate, config["clip_seconds"])
+        _, players, _ = clips.cut(game, list_rules, rate, config["list_clip_seconds"])
         for player, count in Counter(players.tolist()).items():
             whole[player].append(count)
         moments, players, _ = clips.cut(
             game, config, rate, config["training_step_seconds"]
         )
-        found.append(moments)
-        labels.append(players)
+        opened.append((str(game["date"]), path, moments, players))
     listed = rank(whole, config)
     if not listed:
         raise ValueError("No player has enough training games and minutes")
     place = {player: i for i, player in enumerate(listed)}
+    used = sorted(opened, key=lambda game: game[:2])[:: config["every_game"]]
+    _, paths, found, labels = zip(*used, strict=True)
     labels = np.array([place.get(p, -1) for p in np.concatenate(labels).tolist()])
     chosen = labels >= 0
     where = device()
@@ -132,12 +212,13 @@ def run():
     inputs = torch.from_numpy(moments).to(where)
     answers = torch.from_numpy(labels).to(where)
     print(
-        f"Training on {len(answers)} clips of {len(listed)} players from "
-        f"{len(paths)} games, {len(old)} old-team games left out ({where.type})"
+        f"Training {snapshot['version']} on {len(answers)} clips of "
+        f"{len(listed)} players from {len(paths)} games, {len(old)} old-team games left out ({where.type})"
     )
 
     torch.manual_seed(config["random_start"])
-    network = Network(config["network_size"], len(listed)).to(where)
+    network = Network(config, moments.shape[1], len(listed)).to(where)
+    print(f"{sum(weights.numel() for weights in network.parameters()):,} weights")
     began = time.monotonic()
     loss = fit(network, inputs, answers, config)
     seconds = round(time.monotonic() - began, 1)
@@ -151,6 +232,8 @@ def run():
     record.write_text(
         json.dumps(
             {
+                "version": snapshot["version"],
+                "moments": moments.shape[1],
                 "players": listed,
                 "games": [path.stem for path in paths],
                 "settings": config,
@@ -166,6 +249,6 @@ def run():
         folder,
         snapshot,
         [weights, record, stood],
-        inputs=[*paths, traded, CLEAN / "report.json"],
+        inputs=[*(path for _, path, *_ in opened), traded, CLEAN / "report.json"],
     )
     print(f"Saved {folder} after {seconds} s of training")

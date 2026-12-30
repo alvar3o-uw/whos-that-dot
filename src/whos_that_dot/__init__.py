@@ -2,7 +2,7 @@ import argparse
 import sys
 from importlib import import_module
 
-from . import clean, download
+from . import clean, compare, download
 
 
 def main() -> None:
@@ -14,12 +14,15 @@ def main() -> None:
     commands.add_parser("clean", help="Save selected tracking games").set_defaults(
         run=clean.run
     )
-    commands.add_parser("train", help="Train a tiny network").set_defaults(
-        run=lambda: run_with_pytorch("train")
-    )
-    commands.add_parser("score", help="Score the newest training run").set_defaults(
-        run=lambda: run_with_pytorch("score")
-    )
+    train = commands.add_parser("train", help="Train a version of the network")
+    train.add_argument("--version", help="A name from [versions] in settings.toml")
+    train.set_defaults(run=lambda: run_with_pytorch("train", args.version))
+    score = commands.add_parser("score", help="Score a version's newest run")
+    score.add_argument("--version", help="A name from [versions] in settings.toml")
+    score.set_defaults(run=lambda: run_with_pytorch("score", args.version))
+    commands.add_parser(
+        "compare", help="Compare the scored versions and pick one"
+    ).set_defaults(run=compare.run)
     args = parser.parse_args()
     if not hasattr(args, "run"):
         parser.print_help()
@@ -30,6 +33,6 @@ def main() -> None:
         sys.exit(" ".join(str(error).splitlines()))
 
 
-def run_with_pytorch(command):
+def run_with_pytorch(command, *options):
     """Load PyTorch only for the commands that need it."""
-    import_module(f".{command}", __package__).run()
+    import_module(f".{command}", __package__).run(*options)

@@ -181,7 +181,7 @@ def test_clean_stamp(archive):
     game(archive, "2026-01-19", FIRST)
     clean(archive)
     before = SETTINGS.read_text()
-    after = before.replace("steps = 8000", "steps = 10")
+    after = before.replace("steps = 6000", "steps = 10")
     assert after != before
     SETTINGS.write_text(after)
     stamp.check(CLEAN, "clean")

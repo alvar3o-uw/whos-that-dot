@@ -11,19 +11,21 @@ from whos_that_dot import stamp
 CALM, CIRCLING = wander(0), wander(2)
 
 
-def train(status=0):
-    result = subprocess.run(
-        ["whos-that-dot", "train"], check=False, capture_output=True, text=True
-    )
+def train(status=0, version=None):
+    command = ["whos-that-dot", "train"]
+    if version:
+        command += ["--version", version]
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
     assert result.returncode == status, result.stderr
     if status:
         assert len(result.stderr.splitlines()) == 1
     return result.stdout + result.stderr
 
 
-def test_learns_two_players_who_move_differently(cleaned):
+@pytest.mark.parametrize("version", ["base", "nudged", "old-design"])
+def test_learns_two_players_who_move_differently(cleaned, version):
     cleaned([("2026-01-19", made_up_game({7: CALM, 9: CIRCLING}))])
-    output = train()
+    output = train(version=version)
     [run] = Path("runs").iterdir()
     assert run.name in output
     stamp.check(run, "train")
@@ -41,6 +43,7 @@ def test_learns_two_players_who_move_differently(cleaned):
         guesses = network(torch.from_numpy(clips)).argmax(1)
     assert [players[g] for g in guesses] == list(real)
     record = json.loads((run / "run.json").read_text())
+    assert record["version"] == version
     assert record["settings"]["steps"] == 60
     assert record["code_version"]
 
@@ -160,3 +163,62 @@ def test_ignores_unlisted_training_game(cleaned):
     [game] = cleaned([("2026-01-19", made_up_game({7: CALM, 9: CIRCLING}))])
     game.with_name("backup.npz").write_bytes(game.read_bytes())
     assert "from 1 games" in train()
+
+
+def test_every_version_lists_the_same_players(cleaned):
+    # 6 has 315 usable moments: seven 9-second clips or ten 6-second ones.
+    # 5 has two stretches of 170: six clips or ten, so 6 seconds would tie them.
+    long, split = CALM.copy(), CALM.copy()
+    long[1 + 7 * 45 :] = np.nan
+    split[1 + 170 : 200] = np.nan
+    split[200 + 170 :] = np.nan
+    first = made_up_game({5: split, 6: long, 7: CALM})
+    second = made_up_game({7: CALM, 8: CIRCLING})
+    cleaned([("2026-01-19", first), ("2026-01-20", second)])
+    lists = []
+    for version in ("base", "shorter", "half"):
+        train(version=version)
+        for path in Path("runs").iterdir():
+            record = json.loads((path / "run.json").read_text())
+            if record["version"] == version:
+                lists.append(record["players"])
+    # Player 8 only played the game that `half` leaves out.
+    assert lists == [[7, 8, 6, 5]] * 3
+
+
+def test_trains_on_every_second_game_by_date(cleaned):
+    game = made_up_game({7: CALM, 9: CIRCLING})
+    # Numbers run against the dates, and the old-team game doesn't count.
+    days = ["2026-02-05", "2026-02-04", "2026-02-03", "2026-02-02", "2026-02-01"]
+    cleaned([(day, game) for day in days], old=["0000000003"])
+    train(version="half")
+    assert newest()[1]["games"] == ["0000000004", "0000000001"]
+
+
+def test_nudges_move_the_dot_and_the_ball_together():
+    import torch
+
+    from whos_that_dot.train import nudge
+
+    torch.manual_seed(0)
+    clips = torch.zeros(500, 45, 4)
+    clips[..., 0], clips[..., 2] = 30, 20
+    before = clips.clone()
+    moved = nudge(clips)
+    assert torch.equal(clips, before)
+    places = moved.mean(dim=1)
+    # At 0 ft the stretch does nothing, so this is the shift: up to a foot.
+    assert 0.9 < places[:, 1].abs().max() < 1.1
+    assert (places[:, 1] - places[:, 3]).abs().max() < 0.1
+    # The 10 ft between them stretches by up to 3%, differently in each clip.
+    apart = places[:, 0] - places[:, 2]
+    assert 9.6 < apart.min() < 9.8
+    assert 10.2 < apart.max() < 10.4
+    # About an inch of wobble from moment to moment.
+    assert 0.07 < moved.std(dim=1).mean() < 0.09
+
+
+def test_refuses_an_unknown_version(cleaned):
+    cleaned([("2026-01-19", made_up_game({7: CALM, 9: CIRCLING}))])
+    assert "nonsense" in train(1, "nonsense")
+    assert not Path("runs").exists()

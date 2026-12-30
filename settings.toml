@@ -24,8 +24,46 @@ fewest_games = 15 # Training games a listed player needs
 fewest_minutes = 50 # Usable training minutes he needs
 headline_players = 100 # The most used of them, for the main score
 square_feet = [1, 2, 3] # Sizes the spots-only rival tries
-steps = 8000 # About a minute on an Apple GPU
-batch_size = 512
-network_size = 64 # About 97,000 weights with 247 players
-learning_rate = 0.002
+list_clip_seconds = 9 # Counts minutes for the player list, the same in every version
+every_game = 1 # 2 trains on every second game by date
+design = "transformer"
+width = 192 # With 3 layers, about a million weights
+layers = 3
+nudge = true # Shift, stretch and wobble training clips slightly
+steps = 6000
+batch_size = 1536
+learning_rate = 0.001
 random_start = 42 # Fixed seed for repeatable trials
+
+[choice]
+version = "longer" # What train and score use when no version is named
+
+# Each version changes only what it names. "base" is [train] as it stands.
+[versions.other-start]
+random_start = 43
+
+[versions.old-design] # The first network's design, with as many weights as the base
+design = "convolution"
+width = 248
+
+[versions.shorter-clips]
+clip_seconds = 6
+clips_per_score = 15
+
+[versions.no-nudges]
+nudge = false
+
+[versions.bigger]
+width = 240
+layers = 4
+
+[versions.longer] # The best so far, bigger, with twice the steps
+width = 240
+layers = 4
+steps = 12000
+
+[versions.half-games] # The winner on every second game; measured, never picked
+width = 240
+layers = 4
+steps = 12000
+every_game = 2
