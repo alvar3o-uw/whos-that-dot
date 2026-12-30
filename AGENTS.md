@@ -9,6 +9,7 @@ Instructions for coding agents in this repo. Only the exact commands and the got
 - **Build:** `uv lock --check && uv build`
 - **Tests:** `uv run --locked pytest`
 - **Run locally:** `uv run whos-that-dot --help`
+- **Command guide (synthetic verification & proof outputs):** `docs/command-guide.md`
 
 ## Gotchas
 
