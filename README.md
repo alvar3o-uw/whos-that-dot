@@ -74,6 +74,8 @@ The list of versions and the rule for picking one were written down before any o
 | **Bigger, trained for twice as many steps (chosen)** | **78.8%** | **66.7%** |
 | Rival that only knows where players stand | 17.3% | 10.7% |
 
+These scores came before a fix to the cleaning step, which now drops stray frames that made players jump away and back (mostly games from February 3 to 19). The final networks will train on the fixed games.
+
 - **The rule:** a version wins only if its lead on the 100 most-used players is larger than the gap between the two random starts (0.8 points), and stays above zero when whole games are resampled 10,000 times. The bigger network led the base by 7.0 points (95% range 4.0 to 9.9). Training it longer added 4.3 more (95% range 1.0 to 7.6).
 - **What didn't win:** shorter clips and no nudges were too close to the base to call. Training without nudges did better on all 247 players, but the first column decides, as written down beforehand.
 - **What wasn't tested:** a gentle start to training, drawing less-seen players more often and slightly softened answers are common training choices. Every version except the stand-in used them, so their effect isn't known.
