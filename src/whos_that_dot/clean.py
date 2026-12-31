@@ -55,15 +55,18 @@ def position(item):
             return x, y
 
 
-def team_id(archive, entry, side):
+def metadata(archive, entry):
     name = entry.filename.rsplit("/", 1)[0] + "/metadata.json"
+    info = archive.getinfo(name)
+    if info.file_size > 1_000_000:
+        raise ValueError("metadata.json too large")
+    with archive.open(info) as source:
+        return json.loads(source.read(1_000_000))
+
+
+def team_id(archive, entry, side):
     try:
-        info = archive.getinfo(name)
-        if info.file_size > 1_000_000:
-            raise ValueError("metadata.json too large")
-        with archive.open(info) as source:
-            raw = source.read(1_000_000)
-        team = json.loads(raw)["game"][side + "Team"]["teamId"]
+        team = metadata(archive, entry)["game"][side + "Team"]["teamId"]
     except (
         KeyError,
         TypeError,
@@ -376,6 +379,21 @@ def traded(report, config):
     return {"players": players, "games": sorted(games)}
 
 
+def add_players(players, archive, entry):
+    try:
+        roster = metadata(archive, entry).get("players", {})
+    except KeyError:
+        return
+    for player_id, player in roster.items():
+        record = players.setdefault(player_id, {"name": "", "roles": {}})
+        if player.get("name"):
+            record["name"] = player["name"]
+        role = player.get("position")
+        if role:
+            roles = record["roles"]
+            roles[role] = roles.get(role, 0) + 1
+
+
 def write_json(name, data):
     path = CLEAN / name
     temp = path.with_suffix(".json.tmp")
@@ -420,7 +438,8 @@ def run():
     dropped = 0
     report = {"left_out": left_out}
     empty = []
-    with ProcessPoolExecutor(max_workers=6) as pool:
+    players = {}
+    with ZipFile(ZIP) as archive, ProcessPoolExecutor(max_workers=6) as pool:
         results = pool.map(save, games, repeat(config))
         for name, group in ranges.items():
             saved = []
@@ -433,7 +452,7 @@ def run():
                 "repaired": repaired,
                 "refused": refused,
             }
-            for (_, number, _), (error, repairs, is_short, count) in zip(
+            for (_, number, entry), (error, repairs, is_short, count) in zip(
                 group, results
             ):
                 path = CLEAN / f"{number}.npz"
@@ -444,6 +463,8 @@ def run():
                     continue
                 outputs.append(path)
                 saved.append(number)
+                if name in ("training", "middle"):
+                    add_players(players, archive, entry)
                 if is_short:
                     short.append(number)
                 for repair in repairs:
@@ -477,5 +498,9 @@ def run():
         f"{len(trades['players'])} traded players, {len(trades['games'])} old-team games"
     )
     traded_path = write_json("traded.json", trades)
-    stamp.write(CLEAN, snapshot, [*outputs, path, traded_path])
+    for player in players.values():
+        roles = player["roles"]
+        player["role"] = min(roles, key=lambda role: (-roles[role], role), default=None)
+    players_path = write_json("players.json", players)
+    stamp.write(CLEAN, snapshot, [*outputs, path, traded_path, players_path])
     print(*summary, *details, sep="\n")
