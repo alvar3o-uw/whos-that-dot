@@ -25,6 +25,10 @@ def run(version=None):
     stamp.settings("train", version)
     folder, run = runs.find(version)
     rules, cleaning = run.settings, run.parent.settings
+    if "middle" in rules.get("piles", ["training"]):
+        raise ValueError(
+            f"{version} trained on the middle pile; use score --final instead"
+        )
     network, listed = train.load(folder)
     per_score = rules["clips_per_score"]
     chosen, real, numbers = [], [], []

@@ -381,10 +381,14 @@ def traded(report, config):
 
 def add_players(players, archive, entry):
     try:
-        roster = metadata(archive, entry).get("players", {})
-    except KeyError:
+        roster = metadata(archive, entry).get("players")
+    except KeyError, ValueError, TypeError, OSError, BadZipFile, zlib.error:
+        return
+    if not isinstance(roster, dict):
         return
     for player_id, player in roster.items():
+        if not isinstance(player, dict):
+            continue
         record = players.setdefault(player_id, {"name": "", "roles": {}})
         if player.get("name"):
             record["name"] = player["name"]

@@ -203,3 +203,29 @@ def test_final_repeat_and_tamper_guards(cleaned):
     err = call("score", "--final", status=1)
     assert "frozen" in err.lower() or "changed" in err.lower()
     assert freeze_path.is_file()
+
+    # Orphaned final-report.json without final-freeze.json -> refused.
+    freeze_path.unlink()
+    err = call("score", "--final", status=1)
+    assert "orphan" in err.lower() or "without" in err.lower()
+
+
+def test_final_refuses_in_sample_score_and_duplicate_versions(cleaned):
+    setup_world(cleaned, include_locked=True)
+    call("train", "--version", "final-1")
+    err = call("score", "--version", "final-1", status=1)
+    assert "middle" in err.lower()
+
+    # Duplicate versions in [final] are refused before freeze.
+    settings = Path("settings.toml")
+    settings.write_text(
+        settings.read_text().replace(
+            'versions = ["final-1", "final-2", "final-3"]',
+            'versions = ["final-1", "final-1", "final-1"]',
+        )
+    )
+    for version in ("final-no-ball", "final-scrambled"):
+        call("train", "--version", version)
+    err = call("score", "--final", status=1)
+    assert "distinct" in err.lower()
+    assert not Path("runs/final-freeze.json").exists()

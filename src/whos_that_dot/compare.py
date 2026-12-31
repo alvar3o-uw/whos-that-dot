@@ -126,7 +126,12 @@ def scored(version):
 
 
 def run():
-    names = stamp.versions()
+    names = [
+        name
+        for name in stamp.versions()
+        if "middle" not in stamp.settings("train", name).get("piles", ["training"])
+        and not name.startswith("rehearse-")
+    ]
     ready = [name for name in names if name in BASES or runs.newest(name)]
     scores, lists = {}, {}
     for name in ready:

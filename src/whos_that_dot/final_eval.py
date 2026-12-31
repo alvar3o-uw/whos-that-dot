@@ -135,17 +135,40 @@ def same_role_only(
 def changed_teams(
     old_team_correct, new_team_correct, traded_players, *, draws=10_000, seed=42
 ):
-    """Measure traded players on each team's full list of examples."""
-    traded = set(map(int, traded_players))
+    """Measure traded players on each team's full list of examples.
 
-    def summarize(correct):
-        kept = {key: score for key, score in correct.items() if int(key[1]) in traded}
+    When traded_players is a dict mapping player_id -> {"old_games": [...]},
+    each player is counted only in their own old_games on the old-team side
+    and excluded from those old_games on the new-team side.
+    """
+    if isinstance(traded_players, dict):
+        old_games_by_player = {
+            int(pid): set(info["old_games"])
+            if isinstance(info, dict) and "old_games" in info
+            else None
+            for pid, info in traded_players.items()
+        }
+    else:
+        old_games_by_player = {int(pid): None for pid in traded_players}
+
+    def summarize(correct, *, want_old):
+        kept = {}
+        for key, score in correct.items():
+            game_id, player_id = key[0], int(key[1])
+            if player_id not in old_games_by_player:
+                continue
+            player_old = old_games_by_player[player_id]
+            if player_old is not None:
+                in_old = game_id in player_old
+                if want_old != in_old:
+                    continue
+            kept[key] = score
         return bootstrap_accuracy(kept, draws=draws, seed=seed), len(
             {int(p) for _, p in kept}
         )
 
-    old, old_count = summarize(old_team_correct)
-    new, new_count = summarize(new_team_correct)
+    old, old_count = summarize(old_team_correct, want_old=True)
+    new, new_count = summarize(new_team_correct, want_old=False)
     return {
         "old_team": old,
         "new_team": new,

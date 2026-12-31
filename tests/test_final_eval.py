@@ -159,3 +159,27 @@ def test_changed_teams_counts_distinct_traded_players_on_each_side():
 def test_undefined_estimates_raise(name, args):
     with pytest.raises(ValueError):
         getattr(evaluate, name)(*args)
+
+
+def test_changed_teams_filters_each_player_to_own_old_games():
+    # Player 10 played old game g1; player 20 played old game g2.
+    # Player 10 appearing in g2 (for their new team) must NOT count as old-team.
+    traded = {
+        "10": {"old_games": ["g1"]},
+        "20": {"old_games": ["g2"]},
+    }
+    old_correct = {
+        ("g1", 10): True,
+        ("g2", 10): False,
+        ("g2", 20): True,
+    }
+    new_correct = {
+        ("g3", 10): True,
+        ("g1", 10): False,
+        ("g3", 20): False,
+    }
+    result = evaluate.changed_teams(old_correct, new_correct, traded, draws=100)
+    assert result["old_team"]["accuracy"] == pytest.approx(1.0)
+    assert result["old_team"]["player_games"] == 2
+    assert result["new_team"]["accuracy"] == pytest.approx(0.5)
+    assert result["new_team"]["player_games"] == 2

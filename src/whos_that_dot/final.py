@@ -1,6 +1,7 @@
 """Freeze rules and run the five final honesty tests (or rehearse on middle)."""
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -36,17 +37,45 @@ CODE_MODULES = (
 
 def _write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".json.tmp")
+    temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temp.write_text(json.dumps(data, indent=2))
     temp.replace(path)
 
 
-def _collect(game_iter, listed, rules, rate, *, use_ball=True):
+def _create_freeze_exclusive(path, data):
+    """Create the freeze file atomically without overwriting an existing one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(data, indent=2).encode()
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        raise ValueError(
+            f"{path} was created concurrently; rerun to verify saved report"
+        ) from None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(encoded)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _to_no_ball(ball_clips):
+    """Derive player-only clips rotated by each player's own dot from exact same moments."""
+    out = np.zeros_like(ball_clips)
+    player = ball_clips[:, :, :2]
+    flip = player[:, :, 0].mean(axis=1, keepdims=True) < 0
+    out[:, :, :2] = np.where(flip[:, :, None], -player, player)
+    return out
+
+
+def _collect(game_iter, listed, rules, rate):
+    """Decode each game once and return shared ball clips and player-only clips."""
     per_score = rules["clips_per_score"]
     chosen, real, numbers = [], [], []
     for path, game in game_iter:
         moments, players, _ = clips.cut(
-            game, rules, rate, rules["clip_seconds"], use_ball=use_ball
+            game, rules, rate, rules["clip_seconds"], use_ball=True
         )
         for place, player in enumerate(listed):
             first = moments[players == player][:per_score]
@@ -55,8 +84,14 @@ def _collect(game_iter, listed, rules, rate, *, use_ball=True):
                 real.append(place)
                 numbers.append(path.stem)
     if not chosen:
-        return None, np.array([], dtype=np.int64), []
-    return np.concatenate(chosen), np.array(real, dtype=np.int64), numbers
+        return None, None, np.array([], dtype=np.int64), []
+    ball_moments = np.concatenate(chosen)
+    return (
+        ball_moments,
+        _to_no_ball(ball_moments),
+        np.array(real, dtype=np.int64),
+        numbers,
+    )
 
 
 def _predict(folder, moments, count, per_score, num_players):
@@ -83,10 +118,18 @@ def _average_correct(per_start):
 
 def _build_manifest(found, cfg, listed, first_players, roles, traded):
     clean_parent = next(iter(found.values()))[1].parent
-    code_files = [Path(__file__), *(Path(mod.__file__) for mod in CODE_MODULES)]
+    pkg_dir = Path(__file__).parent
+    code_files = [
+        pkg_dir / "__init__.py",
+        Path(__file__),
+        *(Path(mod.__file__) for mod in CODE_MODULES),
+    ]
     return {
         "settings_sha256": stamp.fingerprint(Path("settings.toml")),
-        "code": {str(path): stamp.fingerprint(path) for path in code_files},
+        "code": {
+            str(path.relative_to(pkg_dir)): stamp.fingerprint(path)
+            for path in sorted(set(code_files))
+        },
         "clean_stamp_sha256": clean_parent.digest,
         "players_json_sha256": stamp.fingerprint(Path("data/clean/players.json")),
         "traded_json_sha256": stamp.fingerprint(Path("data/clean/traded.json")),
@@ -107,21 +150,74 @@ def _build_manifest(found, cfg, listed, first_players, roles, traded):
     }
 
 
+def _validate_config(cfg, found, *, rehearse):
+    main_versions = list(cfg["versions"])
+    no_ball_version = cfg["no_ball"]
+    scrambled_version = cfg["scrambled"]
+    all_versions = [*main_versions, no_ball_version, scrambled_version]
+
+    if len(main_versions) != 3 or len(set(all_versions)) != 5:
+        raise ValueError(
+            "Final config must name 3 distinct main versions plus no_ball and scrambled"
+        )
+    if cfg.get("gif_version") not in main_versions:
+        raise ValueError("gif_version must be one of the main versions")
+
+    folders = {found[v][0].name for v in all_versions}
+    if len(folders) != 5:
+        raise ValueError("All 5 final runs must be distinct run folders")
+
+    expected_piles = ["training"] if rehearse else ["training", "middle"]
+    seeds = []
+    for version in main_versions:
+        settings = found[version][1].settings
+        if settings.get("piles", ["training"]) != expected_piles:
+            raise ValueError(f"{version} must train on piles {expected_piles}")
+        if not settings.get("use_ball", True) or settings.get("scramble", False):
+            raise ValueError(f"{version} must be a standard ball+unscrambled run")
+        seeds.append(settings["random_start"])
+    if len(set(seeds)) != 3:
+        raise ValueError("Main versions must use 3 distinct random_start seeds")
+
+    nb_settings = found[no_ball_version][1].settings
+    if (
+        nb_settings.get("piles", ["training"]) != expected_piles
+        or nb_settings.get("use_ball", True)
+        or nb_settings.get("scramble", False)
+        or nb_settings["random_start"] != seeds[0]
+    ):
+        raise ValueError(
+            f"{no_ball_version} must match {main_versions[0]} seed with use_ball=false"
+        )
+
+    sc_settings = found[scrambled_version][1].settings
+    if (
+        sc_settings.get("piles", ["training"]) != expected_piles
+        or not sc_settings.get("use_ball", True)
+        or not sc_settings.get("scramble", False)
+        or sc_settings["random_start"] != seeds[0]
+    ):
+        raise ValueError(
+            f"{scrambled_version} must match {main_versions[0]} seed with scramble=true"
+        )
+
+
 def _print_summary(report, *, label):
     head = report["headline"]
     whole = report["whole_list"]
     rival = report["spots_only"]
     tests = report["tests"]
+    n_starts = len(head["starts"])
     print(f"{label} ({report['pile']} pile, {report['seconds']} s per player-game)")
     print(
         f"First {report['headline_players']} players ({head['player_games']} player-games, "
-        f"{head['games']} games): 3-start mean {head['mean']:.1%} "
+        f"{head['games']} games): {n_starts}-start mean {head['mean']:.1%} "
         f"(95% range {head['low']:.1%} to {head['high']:.1%}, spread {head['spread']:.1%}), "
         f"spots-only ({report['square_feet']} ft) {rival['headline']['accuracy']:.1%}"
     )
     print(
         f"All {report['total_players']} players ({whole['player_games']} player-games): "
-        f"3-start mean {whole['mean']:.1%} "
+        f"{n_starts}-start mean {whole['mean']:.1%} "
         f"(95% range {whole['low']:.1%} to {whole['high']:.1%}, spread {whole['spread']:.1%}), "
         f"spots-only {rival['whole_list']['accuracy']:.1%}"
     )
@@ -167,7 +263,14 @@ def run(rehearse=False):
     scrambled_version = cfg["scrambled"]
     all_versions = [*main_versions, no_ball_version, scrambled_version]
 
+    if not rehearse and FINAL_REPORT_PATH.exists() and not FREEZE_PATH.exists():
+        raise ValueError(
+            "Orphaned final report: runs/final-report.json exists without runs/final-freeze.json"
+        )
+
     found = {version: runs.find(version) for version in all_versions}
+    _validate_config(cfg, found, rehearse=rehearse)
+
     first_folder, first_verified = found[main_versions[0]]
     clean_parent = first_verified.parent
     rules = first_verified.settings
@@ -206,6 +309,10 @@ def run(rehearse=False):
     roles_by_player = {pid: info.get("role") for pid, info in players_meta.items()}
     traded = json.loads(traded_file.read_text())
     first_players = min(rules["headline_players"], len(listed))
+    if not any(roles_by_player.get(str(p)) is not None for p in listed[:first_players]):
+        raise ValueError(
+            "No headline player has a starting role in data/clean/players.json"
+        )
 
     freeze_sha = None
     if not rehearse:
@@ -230,17 +337,16 @@ def run(rehearse=False):
             print("Loaded saved report from runs/final-report.json")
             _print_summary(saved, label="Final")
             return
-        _write_json(FREEZE_PATH, manifest)
+        _create_freeze_exclusive(FREEZE_PATH, manifest)
         freeze_sha = stamp.fingerprint(FREEZE_PATH)
 
     pile = "middle" if rehearse else "last"
     allow_locked = not rehearse
-    moments_ball, real_ball, games_ball = _collect(
+    moments_ball, moments_nb, real_ball, games_ball = _collect(
         piles.games(clean_parent.outputs, pile, allow_locked=allow_locked),
         listed,
         rules,
         rate,
-        use_ball=True,
     )
     if moments_ball is None or not (real_ball < first_players).any():
         raise ValueError(f"No headline player has enough clips in the {pile} pile")
@@ -303,13 +409,12 @@ def run(rehearse=False):
         },
     }
 
-    # Test 2: changed teams (full list, 3-start average on old-team vs new-team)
-    old_moments, old_real, old_games = _collect(
+    # Test 2: changed teams (full list, 3-start average on each player's own old_games vs new-team)
+    old_moments, _, old_real, old_games = _collect(
         piles.games_by_ids(clean_parent.outputs, traded["games"]),
         listed,
         rules,
         rate,
-        use_ball=True,
     )
     if old_moments is not None and traded["players"]:
         old_full_starts = [
@@ -345,19 +450,12 @@ def run(rehearse=False):
         first_players=first_players,
     )
 
-    # Test 4: remove the ball (no-ball network vs primary start on shared examples)
-    moments_nb, real_nb, games_nb = _collect(
-        piles.games(clean_parent.outputs, pile, allow_locked=allow_locked),
-        listed,
-        rules,
-        rate,
-        use_ball=False,
-    )
+    # Test 4: remove the ball (exact same moments/examples, player-dot rotation only)
     nb_preds = _predict(
-        found[no_ball_version][0], moments_nb, len(real_nb), per_score, len(listed)
+        found[no_ball_version][0], moments_nb, len(real_ball), per_score, len(listed)
     )
     nb_h, nb_f = final_eval.headline_and_full(
-        nb_preds, real_nb, games_nb, listed, first_players=first_players
+        nb_preds, real_ball, games_ball, listed, first_players=first_players
     )
     no_ball_test = {
         "headline": final_eval.bootstrap_accuracy(nb_h),
@@ -369,12 +467,11 @@ def run(rehearse=False):
     # Playoffs (final mode only)
     playoffs_report = None
     if not rehearse:
-        po_moments, po_real, po_games = _collect(
+        po_moments, _, po_real, po_games = _collect(
             piles.games(clean_parent.outputs, "playoffs", allow_locked=True),
             listed,
             rules,
             rate,
-            use_ball=True,
         )
         if po_moments is not None and (po_real < first_players).any():
             po_hf = [
