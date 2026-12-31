@@ -80,3 +80,42 @@ def test_other_players_never_change_a_clip():
     np.testing.assert_equal(
         cut(changed, RULES, 5, 9)[0][:2], cut(game(), RULES, 5, 9)[0][:2]
     )
+
+
+def test_no_ball_turns_by_player_dot_and_ignores_ball():
+    base = game()
+    base["players"][0, :, 0] -= 20  # player 7 is on the left side
+    wild_ball = game()
+    wild_ball["players"][0, :, 0] -= 20
+    wild_ball["ball"] = np.full_like(wild_ball["ball"], -99.0)
+    wild_ball["ball"][10:30] = NAN
+    wild_ball["ball_seen"][:] = False
+
+    no_ball_rules = {**RULES, "use_ball": False}
+    a, players_a, starts_a = cut(base, no_ball_rules, 5, 9)
+    b, players_b, starts_b = cut(wild_ball, no_ball_rules, 5, 9)
+    np.testing.assert_equal(a, b)
+    np.testing.assert_equal(players_a, players_b)
+    np.testing.assert_equal(starts_a, starts_b)
+    # Ball columns are zeroed, and player 7 (on the left) was turned to positive x.
+    np.testing.assert_equal(a[:, :, 2:], 0.0)
+    assert a[0, :, 0].mean() > 0
+
+
+def test_scramble_keeps_dot_and_ball_together():
+    from whos_that_dot.clips import scramble
+
+    raw, _, _ = cut(game(), RULES, 5, 9)
+    before = raw.copy()
+    shuffled = scramble(raw, seed=42)
+    np.testing.assert_equal(raw, before)
+    assert shuffled.shape == raw.shape
+    # Same multiset of (px, py, bx, by) rows per clip, in a different order.
+    assert not np.array_equal(shuffled[0], raw[0])
+    for i in range(len(raw)):
+        np.testing.assert_equal(
+            np.sort(shuffled[i].view("f4,f4,f4,f4"), axis=0),
+            np.sort(raw[i].view("f4,f4,f4,f4"), axis=0),
+        )
+    # Deterministic for the same seed.
+    np.testing.assert_equal(shuffled, scramble(raw, seed=42))

@@ -34,6 +34,9 @@ steps = 6000
 batch_size = 1536
 learning_rate = 0.001
 random_start = 42 # Fixed seed for repeatable trials
+piles = ["training"] # Final versions train on training + middle
+use_ball = true # Set false for the remove-the-ball test
+scramble = false # Set true for the scrambled-movement test
 
 [choice]
 version = "longer" # What train and score use when no version is named
@@ -67,3 +70,47 @@ width = 240
 layers = 4
 steps = 12000
 every_game = 2
+
+[versions.final-1]
+piles = ["training", "middle"]
+width = 240
+layers = 4
+steps = 12000
+random_start = 42
+
+[versions.final-2]
+piles = ["training", "middle"]
+width = 240
+layers = 4
+steps = 12000
+random_start = 43
+
+[versions.final-3]
+piles = ["training", "middle"]
+width = 240
+layers = 4
+steps = 12000
+random_start = 44
+
+[versions.final-no-ball]
+piles = ["training", "middle"]
+width = 240
+layers = 4
+steps = 12000
+random_start = 42
+use_ball = false
+
+[versions.final-scrambled]
+piles = ["training", "middle"]
+width = 240
+layers = 4
+steps = 12000
+random_start = 42
+scramble = true
+
+[final]
+versions = ["final-1", "final-2", "final-3"]
+no_ball = "final-no-ball"
+scrambled = "final-scrambled"
+gif_version = "final-1"
+square_feet = 1
