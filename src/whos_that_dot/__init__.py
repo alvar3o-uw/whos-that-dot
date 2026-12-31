@@ -18,8 +18,25 @@ def main() -> None:
     train.add_argument("--version", help="A name from [versions] in settings.toml")
     train.set_defaults(run=lambda: run_with_pytorch("train", args.version))
     score = commands.add_parser("score", help="Score a version's newest run")
-    score.add_argument("--version", help="A name from [versions] in settings.toml")
-    score.set_defaults(run=lambda: run_with_pytorch("score", args.version))
+    score_mode = score.add_mutually_exclusive_group()
+    score_mode.add_argument("--version", help="A name from [versions] in settings.toml")
+    score_mode.add_argument(
+        "--rehearse",
+        action="store_true",
+        help="Rehearse the five final tests on the middle pile",
+    )
+    score_mode.add_argument(
+        "--final",
+        action="store_true",
+        help="Freeze rules and score the locked last and playoff piles once",
+    )
+    score.set_defaults(
+        run=lambda: (
+            run_with_pytorch("final", args.rehearse)
+            if args.rehearse or args.final
+            else run_with_pytorch("score", args.version)
+        )
+    )
     commands.add_parser(
         "compare", help="Compare the scored versions and pick one"
     ).set_defaults(run=compare.run)

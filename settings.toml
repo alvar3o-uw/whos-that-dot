@@ -108,9 +108,48 @@ steps = 12000
 random_start = 42
 scramble = true
 
+[versions.rehearse-1]
+width = 240
+layers = 4
+steps = 200
+random_start = 42
+
+[versions.rehearse-2]
+width = 240
+layers = 4
+steps = 200
+random_start = 43
+
+[versions.rehearse-3]
+width = 240
+layers = 4
+steps = 200
+random_start = 44
+
+[versions.rehearse-no-ball]
+width = 240
+layers = 4
+steps = 200
+random_start = 42
+use_ball = false
+
+[versions.rehearse-scrambled]
+width = 240
+layers = 4
+steps = 200
+random_start = 42
+scramble = true
+
 [final]
 versions = ["final-1", "final-2", "final-3"]
 no_ball = "final-no-ball"
 scrambled = "final-scrambled"
 gif_version = "final-1"
+square_feet = 1
+
+[rehearse]
+versions = ["rehearse-1", "rehearse-2", "rehearse-3"]
+no_ball = "rehearse-no-ball"
+scrambled = "rehearse-scrambled"
+gif_version = "rehearse-1"
 square_feet = 1
