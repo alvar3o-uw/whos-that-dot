@@ -23,14 +23,18 @@ Lightweight reference for running and verifying `whos-that-dot` from the termina
 - **`whos-that-dot train [--version <name>]`**
   - Trains on `data/clean/` using `[train]` merged with `[versions.<name>]` (or `[choice].version` when `--version` is omitted).
   - **Proof:** prints `Training <version> on <N> clips of <P> players from <G> games...`, `<W> weights`, and `Saved runs/<timestamp> after <S> s of training`, and writes `runs/<timestamp>/weights.pt` + `stamp.json`.
-- **`whos-that-dot score [--version <name> | --rehearse | --final]`**
+- **`whos-that-dot score [--version <name> | --rehearse | --final | --from-release <dir>]`**
   - Default / `--version`: scores the newest run for `<name>` on the middle pile alongside the spots-only rival (`runs/<folder>/score.json`).
   - `--rehearse`: runs the full five-test report pipeline on the `middle` pile using `[rehearse]` runs without opening `last` or `playoffs`, writing `runs/rehearsal-report.json`.
   - `--final`: freezes settings, code, clean outputs, and the five `[final]` runs into `runs/final-freeze.json` first, scores `last`, `playoffs`, and traded old-team games once, and writes `runs/final-report.json`. A repeat call with unchanged inputs prints `Loaded saved report from runs/final-report.json`; mutating frozen inputs/code or removing `final-report.json` while `final-freeze.json` exists exits non-zero with a one-line refusal.
-  - **Proof:** prints the headline, full-list, and five-test summary lines and writes `score.json`, `rehearsal-report.json`, or `final-freeze.json` + `final-report.json`.
+  - `--from-release <dir>`: verifies `checksums.txt`, loads the five Release `weights.pt` files, rebuilds the 1 ft spots-only rival from `data/clean/`, reproduces the five-test report into `runs/release-report.json`, and checks it against `final-report.json`.
+  - **Proof:** prints the headline, full-list, and five-test summary lines and writes `score.json`, `rehearsal-report.json`, `final-freeze.json` + `final-report.json`, or `release-report.json`.
 - **`whos-that-dot compare`**
   - Compares all scored versions against `base` and `other-start` and applies the fixed selection rule.
   - **Proof:** prints the comparison table (with 95% ranges when a non-baseline version is scored) and a `Pick:` line, and writes `runs/comparison.json`.
+- **`whos-that-dot gif [--out <path>] [--from-release <dir>] [--game-index <n>]`**
+  - Selects one `last`-pile play blind by rule (`game_index`-th game by `(date, game_id)`, highest-ranked top-100 player with a clean 10-player clip) and renders a 30 fps 90-second synced court GIF with live top-3 guesses from `final-1` (from `runs/final-freeze.json` or `--from-release <dir>`).
+  - **Proof:** prints the selected game, player, 9 s guess, 90 s guess, and file size, and writes a looping multi-frame GIF.
 
 ## Synthetic temp-folder pointers
 
