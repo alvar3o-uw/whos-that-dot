@@ -2,86 +2,113 @@
 
 Can a neural network name an NBA player just from how his dot moves?
 
-Every player on the court becomes a plain dot: no name, no number, no team. The network sees only the path of one dot and the ball, then guesses who it is.
+Every player on the court becomes a plain dot: no name, no number, no team. The network sees only 90 seconds of one dot and the ball (ten 9-second clips of live play), then guesses who it is.
 
-## Status
+![Who's That Dot demo 1 — Collin Gillespie](assets/demo.gif)
 
-In progress. From 90 seconds of movement, the network names 78.8% of the 100 most-used players correctly. Guessing only from where players stand gets 17.3%, and pure chance is 1%.
+*Example 1 (game `0022501114`, Apr 2, 2026): picked blind as the first locked game's highest-ranked top-100 player with a clean 10-player clip. All 90 seconds of his 10 scored clips play sped up on the court, synced 1-to-1 with `final-1`'s running top-3 guesses locking onto Collin Gillespie (#1).*
 
-That score comes from the games used to choose the network, so it's probably a little too good. The honest number will come from games that are still locked.
+![Who's That Dot demo 2 — Tobias Harris](assets/demo-2.gif)
 
-Still to come:
+*Example 2 (game `0022501115`, Apr 2, 2026): same blind rule on the second locked game (`--game-index 1`), locking onto Tobias Harris (#1).*
 
-- the final score on the locked games
-- tests of whether it knows the player, or only his team and his usual spots
-- a short demo
+## Final results (locked games)
 
-## Data
+Everything below comes from a single frozen run (`whos-that-dot score --final`) on games that stayed locked until the model and rules were final. Training used January 19 to April 1, 2026 (404 games, 324 players, 1,551,124 clips; 83 old-team games of traded players left out).
 
-Player tracking data comes from NBA.com. This is a student project, not affiliated with or endorsed by the NBA.
+| Evaluation (90 s per player-game) | Network (3-start mean) | 95% range | 3-start spread | Spots-only rival (1 ft) | Pure chance |
+|---|---:|---:|---:|---:|---:|
+| **Last pile (Apr 2–12), first 100 players** (458 player-games, 86 games) | **83.2%** | 80.0% – 86.2% | 0.7 pts | 16.6% | 1.0% |
+| Last pile (Apr 2–12), all 324 players (1,266 player-games) | 67.6% | 64.9% – 70.3% | 1.0 pts | 8.7% | 0.3% |
+| **Playoffs, first 100 players** (740 player-games, 91 games) | **74.7%** | 71.9% – 77.3% | 2.8 pts | 16.2% | 1.0% |
+| Playoffs, all 324 players (1,625 player-games) | 62.3% | 60.4% – 64.3% | 1.5 pts | 8.1% | 0.3% |
 
-## Run locally
+The **spots-only rival** counts how often each player stood in each 1 ft square of the court during training, then guesses from the same 90 seconds. Beating it by 66.6 points shows the network is not just memorizing favorite spots.
+
+## Five honesty tests
+
+To check whether the network actually learned player movement — or leaned on shortcuts like position, team scheme, or court spots — five tests were locked before opening the test games:
+
+| Test | Result | What it shows |
+|---|---:|---|
+| **1. Scrambled movement** (shuffle moments inside each 9 s clip, dot + ball together) | Main network: **0.7%**<br>Trained on scrambled: **36.9%** | Destroying time order breaks the main network to chance. Retraining from scratch on scrambled clips still trails by 46.5 pts, so *how* a player moves through time carries most of the signal. |
+| **2. Changed teams** (24 traded players' 83 old-team games kept out of all training; full 324-player list) | Old team: **26.4%** (130 pg)<br>New team: **65.2%** (92 pg) | Accuracy drops 38.8 pts on an unseen team (still far above 0.3% chance). Team scheme and role help a lot, though the player's own movement still transfers across teams. |
+| **3. Same role only** (first 100 players, guesses limited to same starting role; 97 ranked, 3 bench-only unranked) | **88.1%** overall<br>PG 83.3% (28) · SG 87.2% (18) · SF 95.9% (17) · PF 89.5% (19) · C 88.2% (15) | Chance within a role is 3.6%–6.7%. The network is not just telling guards from centers. |
+| **4. Remove the ball** (trained without ball coordinates; court rotated by the player's own dot only) | **64.2%** (-19.2 pts vs main start) | The player's own path carries most of the signal, and his movement relative to the ball adds another 19.2 points. |
+| **5. Margin of error** (10,000 whole-game bootstrap resamples + 3 random starts) | 80.0% – 86.2% (spread 0.7 pts) | Narrow range across games and tiny variance across random seeds. |
+
+## How the network was chosen
+
+The network is a 2-layer 1D convolution followed by a 4-layer transformer of width 240 (~2.1 million weights), trained for 12,000 steps (~2 hours per run on an Apple M4 GPU).
+
+*Prototype note:* the transformer architecture came from an earlier rough prototype on this same season; it was rebuilt from scratch here, compared head-to-head against the older convolution design on the middle pile (March 21 to April 1) under a selection rule written down beforehand, and then evaluated once on the locked April 2–12 and playoff games.
+
+| Version (scored on Mar 21–Apr 1) | 100 most-used players | All 247 players |
+|---|---:|---:|
+| Stand-in from early scaffold | 27.6% | 15.1% |
+| Base: small transformer (1.1M weights, 6k steps) | 67.1% | 51.8% |
+| Base from another random start | 67.9% | 52.6% |
+| Old convolution design, same size and steps as base | 59.3% | 41.0% |
+| 6-second clips in place of 9 | 67.1% | 48.1% |
+| No random nudges to training clips | 66.5% | 54.9% |
+| Bigger: 2.1M weights, 4 layers | 74.5% | 58.9% |
+| **Bigger, trained for 12,000 steps (chosen)** | **78.8%** | **66.7%** |
+| Rival that only knows where players stand (1 ft) | 17.3% | 10.7% |
+
+*(These comparison runs happened before a cleaning fix that dropped stray out-of-place frames from February 3–19; all five final networks trained on the fixed games.)*
+
+**Half the games:** training the chosen network on every second game (156 instead of 312, same players and steps) dropped it from 78.8% to 47.5% on the first 100 players (66.7% to 32.4% on all 247). More games matter a lot, though keeping the step count fixed means it also saw each clip twice as often.
+
+## Limits
+
+- **Team context still leaks in:** the changed-teams test drops from 65.2% to 26.4%, so part of the 83.2% headline reflects how a player moves within his current team's system.
+- **Single season:** all training and test games are from the 2025–26 season; cross-season durability is not tested here.
+- **Short source games:** 39 of the 86 games in the April 2–12 pile have fewer than four periods in the raw tracking archive; they are kept because almost all players still reach 90 usable seconds.
+- **90 seconds vs one play:** individual 9-second clips are noisy; the 83.2% headline aggregates ten non-overlapping 9-second clips per player-game.
+
+## Reproduce it
 
 [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
 ```sh
-uv sync
-uv run whos-that-dot --help
+uv sync --locked
 ./check
 ```
 
-To go from the raw data to a score, run these in order:
+### Option 1: Reload the published Release weights (minutes, no GPU needed)
+
+Download the assets from GitHub Release `v1.0.0` (all five `weights.pt` files, `players.json`, `settings.toml`, `final-freeze.json`, `final-report.json`, `comparison.json`, `versions.json`, and `checksums.txt`) into a folder such as `release-v1/`:
 
 ```sh
-uv run whos-that-dot download  # about 5.2 GB, picks up where it stopped
-uv run whos-that-dot clean     # saves every usable game as a simple file, about 4.5 GB
-uv run whos-that-dot train     # trains the chosen network, about 2 hours on an M4 Mac
-uv run whos-that-dot score     # compares it with a rival that only knows where players stand
+uv run whos-that-dot download
+uv run whos-that-dot clean
+uv run whos-that-dot score --from-release release-v1
+uv run whos-that-dot gif --from-release release-v1 --out demo.gif
 ```
 
-The choices behind each step, like the dates and clip length, are in `settings.toml`. If one changes, the next command stops and says which step to run again.
+`score --from-release` verifies every SHA-256 digest in `checksums.txt`, rebuilds the 1 ft spots-only rival from `data/clean/`, reproduces all five tests on `last` (plus the 3-start and spots-only playoff scores), and checks the full report against `final-report.json`.
 
-To try another version from that file, name it in both commands. `compare` then shows every version you've scored. It needs `base` and `other-start` first.
+### Option 2: Train from scratch (~10.5 hours on an M4 Mac)
 
 ```sh
-uv run whos-that-dot train --version base
-uv run whos-that-dot score --version base
-uv run whos-that-dot compare
+uv run whos-that-dot download                      # ~5.2 GB, resumes if stopped
+uv run whos-that-dot clean                         # ~4.5 GB of cleaned games
+uv run whos-that-dot train --version final-1
+uv run whos-that-dot train --version final-2
+uv run whos-that-dot train --version final-3
+uv run whos-that-dot train --version final-no-ball
+uv run whos-that-dot train --version final-scrambled
+uv run whos-that-dot score --final                 # freezes rules and scores last + playoffs once
+uv run whos-that-dot gif                           # renders assets/demo.gif
 ```
 
-## How the test stays fair
+### Fresh-copy rerun
 
-- **Games are split by date.** The network learns from January 19 to March 20 and is compared on March 21 to April 1. April 2 to 12 and the playoffs stay locked until the final test.
-- **Old teams are left out.** Every game a traded player played for his old team stays out of training, for everyone. That list comes from who played for which team up to April 1, so it uses line-ups from the comparison games, but never their movement.
-- **The rival sets the bar.** It only knows how often each player stood in each square of the court. It guesses from the same 90 seconds as the network.
-- **Some games are cut short.** In 39 of the 86 games from April 2 to 12, the tracking data has fewer than four periods. They're kept, because most players still have 90 usable seconds.
+Verified in a fresh clone (`uv sync --locked` → `whos-that-dot clean` → Release reload → 3-start retrain from scratch):
 
-## How the network was chosen
+- **Reload from Release:** `score --from-release` verified all 11 files in `checksums.txt`, rebuilt the 1 ft spots-only rival, and matched every field of `final-report.json`; `gif --from-release` remade the 425 KB demo GIF.
+- **3-start retrain from scratch (`final-1`, `final-2`, `final-3` on M4 GPU):** landed at **83.2%** on the `last` pile first-100 headline (starts: 83.4%, 83.4%, 82.8%; spread 0.7 pts; all 324 players 67.6%; playoffs first-100 74.7%) — **inside the published 95% range (80.0% – 86.2%)**, reproducing the published results.
 
-The first network here was a one-minute stand-in, built to prove that every step works. The new one is a small transformer, a design that lets each moment of a clip look at all the others. It came from an earlier rough test, and was rebuilt here and compared with the old design.
+## Data
 
-The list of versions and the rule for picking one were written down before any of them ran. Each was scored on the same games, March 21 to April 1:
-
-| Version | 100 most-used players | All 247 players |
-|---|---|---|
-| Stand-in from before | 27.6% | 15.1% |
-| Base: small transformer | 67.1% | 51.8% |
-| Base from another random start | 67.9% | 52.6% |
-| Old design, same size and training as the base | 59.3% | 41.0% |
-| 6-second clips in place of 9 | 67.1% | 48.1% |
-| No random nudges to the training clips | 66.5% | 54.9% |
-| Bigger: about 2.1 million weights in place of 1.1 million | 74.5% | 58.9% |
-| **Bigger, trained for twice as many steps (chosen)** | **78.8%** | **66.7%** |
-| Rival that only knows where players stand | 17.3% | 10.7% |
-
-These scores came before a fix to the cleaning step, which now drops stray frames that made players jump away and back (mostly games from February 3 to 19). The final networks will train on the fixed games.
-
-- **The rule:** a version wins only if its lead on the 100 most-used players is larger than the gap between the two random starts (0.8 points), and stays above zero when whole games are resampled 10,000 times. The bigger network led the base by 7.0 points (95% range 4.0 to 9.9). Training it longer added 4.3 more (95% range 1.0 to 7.6).
-- **What didn't win:** shorter clips and no nudges were too close to the base to call. Training without nudges did better on all 247 players, but the first column decides, as written down beforehand.
-- **What wasn't tested:** a gentle start to training, drawing less-seen players more often and slightly softened answers are common training choices. Every version except the stand-in used them, so their effect isn't known.
-
-### Half the games
-
-The chosen network was also trained on every second game: 156 in place of 312, with the same players and the same number of steps. It fell from 78.8% to 47.5% on the 100 most-used players, and from 66.7% to 32.4% on all 247.
-
-So more games seem to matter a lot. But with the same number of steps, it saw each clip about twice as often and may have started to memorize them. This test can't say how much of the drop comes from that.
+Player tracking data comes from NBA.com. This is a student project, not affiliated with or endorsed by the NBA.
