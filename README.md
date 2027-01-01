@@ -6,7 +6,7 @@
 
 Can a neural network name an NBA player just from how his dot moves?
 
-**Yes: 83.2% of the time across 100 players**, on games it had never seen. Guessing from favorite court spots alone gets 16.6%, and pure chance gets 1%.
+**Yes: 83.2% of the time across 100 players**, on games it had never seen. Guessing from favorite court spots alone gets 16.6%, and pure chance gets 1%. The next season, with no retraining, it still gets [64.2%](#a-season-later).
 
 Every player on the court becomes a plain dot: no name, no number, no team. The network sees only 90 seconds of one dot and the ball (ten 9-second clips of live play), then guesses who it is.
 
@@ -63,6 +63,38 @@ Did the network learn how players move, or find a shortcut? These five tests wer
 
 </details>
 
+## A season later
+
+Does the network still know these players the next season? The same three networks, **with no retraining**, were scored once on 487 regular-season games from October 20 to December 29, 2026.
+
+**Yes, but less well: 64.2%, down 19.0 points from 83.2% in April.** The rule was fixed before any score was seen: it counts as a yes only if the whole 95% range of the lead over the scrambled network (trained and tested on shuffled moments) is above zero.
+
+| 2026–27 games (90 s per player-game) | First 100 players | All 324 players |
+|---|---:|---:|
+| **Network (3-start mean)** | **64.2%** (62.5% – 65.9%) | 45.6% (44.4% – 46.7%) |
+| Scrambled network | 29.0% (27.3% – 30.7%) | 15.5% (14.6% – 16.4%) |
+| **Lead over the scrambled network** | **35.2 pts** (33.3 – 37.1) | 30.1 pts (29.0 – 31.1) |
+| Spots-only rival (1 ft) | 14.6% (13.2% – 16.0%) | 6.6% (6.0% – 7.2%) |
+| Same network in April 2026 | 83.2% (80.0% – 86.2%) | 67.6% (64.9% – 70.3%) |
+| Player-games (games) | 2,537 (484) | 7,062 (487) |
+
+Brackets show 95% ranges. Two more looks at the first 100 players, neither used for the verdict:
+
+- **Players on a new team are harder to name:** 48.1% (43.5% – 52.8%, 310 player-games) against 66.4% (64.6% – 68.2%, 2,227) for players on the same team.
+- **No steady slide:** 64.9% in October, 63.9% in November, 64.2% in December.
+
+<details>
+<summary>How it was checked, and what to keep in mind</summary>
+
+- **Check first:** these games came from a different source than the training games, so the April 2–12 games were first scored from that source too. They gave 82.8%, with all 458 player-games found. The new season stayed closed until that passed.
+- **Recount:** separate code cut the clips again, reran the three networks and got the same guess for all 7,062 player-games.
+- **Players it never saw are left out:** it can only name its 324 players. Others make up about 30% of this season's player-games of 8 minutes or more.
+- **A slightly different mix:** 99 of the first 100 players appear, and some count for more or less of the score than in April, so the drop isn't only about time passing.
+- **Wrong name tags:** the tracking feed sometimes swaps two teammates, which can count a right guess as wrong.
+- **You can't rerun this part:** the 2026–27 files are private. The code is here (`clean-season` and `score-season`), and its tests use made-up games.
+
+</details>
+
 ## How the network was chosen
 
 The network is a 2-layer 1D convolution followed by a 4-layer transformer of width 240 (~2.1 million weights), trained for 12,000 steps (~2 hours per run on an Apple M4 GPU).
@@ -88,7 +120,7 @@ The network is a 2-layer 1D convolution followed by a 4-layer transformer of wid
 ## Limits
 
 - **Team context still leaks in:** the changed-teams test drops from 65.2% to 26.4%, so part of the 83.2% headline reflects how a player moves within his current team's system.
-- **Single season:** all training and test games are from the 2025–26 season; cross-season durability is not tested here.
+- **It fades with time:** all training games are from the 2025–26 season, and the score falls from 83.2% to 64.2% [a season later](#a-season-later).
 - **Short source games:** 39 of the 86 games in the April 2–12 pile have fewer than four periods in the raw tracking archive; they are kept because almost all players still reach 90 usable seconds.
 - **90 seconds vs one play:** individual 9-second clips are noisy; the 83.2% headline aggregates ten non-overlapping 9-second clips per player-game.
 
@@ -137,6 +169,8 @@ Verified in a fresh clone (`uv sync --locked` → `whos-that-dot clean` → Rele
 
 ## Data and license
 
-The code is under the [MIT License](LICENSE). The license does not cover the player tracking data, which comes from NBA.com and is not included in this repo.
+The code is under the [MIT License](LICENSE). The license does not cover the player tracking data, which is not included in this repo.
+
+Data: NBA (NBA.com). The 2026-27 games were kindly shared for this project by [CourtSketch](https://courtsketch.com/tracking), an NBA tracking site.
 
 This is a student project, not affiliated with or endorsed by the NBA.
