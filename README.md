@@ -1,16 +1,31 @@
 # Who's That Dot?
 
+[![check](https://github.com/alvar3o-uw/whos-that-dot/actions/workflows/check.yml/badge.svg)](https://github.com/alvar3o-uw/whos-that-dot/actions/workflows/check.yml)
+[![release](https://img.shields.io/github/v/release/alvar3o-uw/whos-that-dot)](https://github.com/alvar3o-uw/whos-that-dot/releases/latest)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Can a neural network name an NBA player just from how his dot moves?
+
+**Yes: 83.2% of the time across 100 players**, on games it had never seen. Guessing from favorite court spots alone gets 16.6%, and pure chance gets 1%.
 
 Every player on the court becomes a plain dot: no name, no number, no team. The network sees only 90 seconds of one dot and the ball (ten 9-second clips of live play), then guesses who it is.
 
 ![Who's That Dot demo 1 — Collin Gillespie](assets/demo.gif)
 
-*Example 1 (game `0022501114`, Apr 2, 2026): picked blind as the first locked game's highest-ranked top-100 player with a clean 10-player clip. All 90 seconds of his 10 scored clips play sped up on the court, synced 1-to-1 with `final-1`'s running top-3 guesses locking onto Collin Gillespie (#1).*
+*Collin Gillespie, Apr 2, 2026. All 90 seconds, sped up, with the network's top three guesses updating live.*
 
 ![Who's That Dot demo 2 — Tobias Harris](assets/demo-2.gif)
 
-*Example 2 (game `0022501115`, Apr 2, 2026): same blind rule on the second locked game (`--game-index 1`), locking onto Tobias Harris (#1).*
+*Tobias Harris, Apr 2, 2026. Both examples were picked by a fixed rule, without checking whether the network got them right: the first two locked games, and in each the highest-ranked top-100 player with a clean clip.*
+
+## How it works
+
+1. **Clean:** turn raw tracking files into one tidy file per game, with positions five times a second.
+2. **Cut:** take 9-second clips of live play, keeping only one player's dot and the ball.
+3. **Train:** a small transformer (~2.1 million weights) learns to match clips to players.
+4. **Guess:** add up its scores over ten clips of the same player in one game, and pick the highest.
+
+Games are split by date: the main results come from games played after every game it trained on. The code is Python and PyTorch, and everything was trained on an Apple M4 Mac.
 
 ## Final results (locked games)
 
@@ -27,15 +42,26 @@ The **spots-only rival** counts how often each player stood in each 1 ft square 
 
 ## Five honesty tests
 
-To check whether the network actually learned player movement — or leaned on shortcuts like position, team scheme, or court spots — five tests were locked before opening the test games:
+Did the network learn how players move, or find a shortcut? These five tests were fixed before the test games were opened. Unless noted, they use the first 100 players.
 
 | Test | Result | What it shows |
 |---|---:|---|
-| **1. Scrambled movement** (shuffle moments inside each 9 s clip, dot + ball together) | Main network: **0.7%**<br>Trained on scrambled: **36.9%** | Destroying time order breaks the main network to chance. Retraining from scratch on scrambled clips still trails by 46.5 pts, so *how* a player moves through time carries most of the signal. |
-| **2. Changed teams** (24 traded players' 83 old-team games kept out of all training; full 324-player list) | Old team: **26.4%** (130 pg)<br>New team: **65.2%** (92 pg) | Accuracy drops 38.8 pts on an unseen team (still far above 0.3% chance). Team scheme and role help a lot, though the player's own movement still transfers across teams. |
-| **3. Same role only** (first 100 players, guesses limited to same starting role; 97 ranked, 3 bench-only unranked) | **88.1%** overall<br>PG 83.3% (28) · SG 87.2% (18) · SF 95.9% (17) · PF 89.5% (19) · C 88.2% (15) | Chance within a role is 3.6%–6.7%. The network is not just telling guards from centers. |
-| **4. Remove the ball** (trained without ball coordinates; court rotated by the player's own dot only) | **64.2%** (-19.2 pts vs main start) | The player's own path carries most of the signal, and his movement relative to the ball adds another 19.2 points. |
-| **5. Margin of error** (10,000 whole-game bootstrap resamples + 3 random starts) | 80.0% – 86.2% (spread 0.7 pts) | Narrow range across games and tiny variance across random seeds. |
+| **1. Scrambled movement:** shuffle the moments inside each clip | Main network: **0.7%**<br>Trained on scrambled: **36.9%** | The order of movement carries most of the signal. |
+| **2. Changed teams:** traded players, with their old-team games kept out of training (all 324 players) | Old team: **26.4%**<br>New team: **65.2%** | Some of it carries across teams, but team context helps a lot. |
+| **3. Same role only:** guess only among players with the same starting role | **88.1%** | It does more than tell guards from centers. |
+| **4. Remove the ball:** train without it | **64.2%** | His own path does most of the work; the ball adds 19.2 points. |
+| **5. Margin of error:** resample the games 10,000 times, and train from 3 random starts | **80.0% – 86.2%** | The result doesn't hinge on a few games or a lucky start. |
+
+<details>
+<summary>Details for each test</summary>
+
+- **Scrambled movement:** the dot and ball are shuffled together. The network trained on scrambled clips trails the main one by 46.5 points.
+- **Changed teams:** 24 traded players, whose 83 old-team games were left out of all training. Old team: 130 player-games; new team: 92. Chance is 0.3%.
+- **Same role only:** PG 83.3% (28 players), SG 87.2% (18), SF 95.9% (17), PF 89.5% (19), C 88.2% (15). Three bench-only players have no starting role and are left out. Chance within a role is 3.6%–6.7%.
+- **Remove the ball:** the court is also turned using only the player's own dot, so the ball can't leak in.
+- **Margin of error:** whole games are resampled. The three starts differ by 0.7 points.
+
+</details>
 
 ## How the network was chosen
 
@@ -106,9 +132,11 @@ uv run whos-that-dot gif                           # renders assets/demo.gif
 
 Verified in a fresh clone (`uv sync --locked` → `whos-that-dot clean` → Release reload → 3-start retrain from scratch):
 
-- **Reload from Release:** `score --from-release` verified all 11 files in `checksums.txt`, rebuilt the 1 ft spots-only rival, and matched every field of `final-report.json`; `gif --from-release` remade the 425 KB demo GIF.
+- **Reload from Release:** `score --from-release` verified all 11 files in `checksums.txt`, rebuilt the 1 ft spots-only rival, and matched every field of `final-report.json`; `gif --from-release` remade the demo GIF (an earlier, shorter version; the two above were rendered later).
 - **3-start retrain from scratch (`final-1`, `final-2`, `final-3` on M4 GPU):** landed at **83.2%** on the `last` pile first-100 headline (starts: 83.4%, 83.4%, 82.8%; spread 0.7 pts; all 324 players 67.6%; playoffs first-100 74.7%) — **inside the published 95% range (80.0% – 86.2%)**, reproducing the published results.
 
-## Data
+## Data and license
 
-Player tracking data comes from NBA.com. This is a student project, not affiliated with or endorsed by the NBA.
+The code is under the [MIT License](LICENSE). The license does not cover the player tracking data, which comes from NBA.com and is not included in this repo.
+
+This is a student project, not affiliated with or endorsed by the NBA.
