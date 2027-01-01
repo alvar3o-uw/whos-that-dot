@@ -2,7 +2,7 @@ import argparse
 import sys
 from importlib import import_module
 
-from . import clean, compare, download
+from . import clean, compare, download, season
 
 
 def main() -> None:
@@ -14,6 +14,11 @@ def main() -> None:
     commands.add_parser("clean", help="Save selected tracking games").set_defaults(
         run=clean.run
     )
+    reader = commands.add_parser(
+        "clean-season", help="Clean a private copy of 2026-27 games"
+    )
+    reader.add_argument("--from", dest="folder", required=True)
+    reader.set_defaults(run=lambda: season.run(args.folder))
     train = commands.add_parser("train", help="Train a version of the network")
     train.add_argument("--version", help="A name from [versions] in settings.toml")
     train.set_defaults(run=lambda: run_with_pytorch("train", args.version))
