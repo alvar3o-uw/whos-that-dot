@@ -22,6 +22,7 @@ class Network(nn.Module):
 
     def __init__(self, config, moments, players):
         super().__init__()
+        self.use_ball = config.get("use_ball", True)
         width = config["width"]
         if config["design"] == "transformer":
             self.layers = Transformer(width, config["layers"], moments)
@@ -41,7 +42,7 @@ class Network(nn.Module):
         self.scores = nn.Sequential(nn.Dropout(0.2), nn.Linear(found, players))
 
     def forward(self, clips):
-        inputs = features(clips).transpose(1, 2)
+        inputs = features(clips, self.use_ball).transpose(1, 2)
         return self.scores(self.layers(inputs).mean(dim=2))
 
 
@@ -68,8 +69,25 @@ class Transformer(nn.Module):
         return self.compare(moments + self.order).transpose(1, 2)
 
 
-def features(clips):
+def features(clips, use_ball=True):
     """Describe each moment by places, speeds and the gap between dot and ball."""
+    if not use_ball:
+        player = clips[..., :2]
+        speeds = torch.diff(player, dim=1, prepend=player[:, :1])
+        middle, spread = clips.new_tensor([27, 0]), clips.new_tensor([15, 12])
+        zeros = torch.zeros_like(player)
+        return torch.cat(
+            [
+                (player - middle) / spread,
+                zeros,
+                speeds,
+                zeros,
+                zeros,
+                zeros[..., :1],
+                speeds.norm(dim=-1, keepdim=True),
+            ],
+            dim=-1,
+        )
     speeds = torch.diff(clips, dim=1, prepend=clips[:, :1])
     gap = clips[..., :2] - clips[..., 2:]
     # Feet to numbers near 1; feet per moment are already small.
@@ -86,13 +104,16 @@ def features(clips):
     )
 
 
-def nudge(clips):
+def nudge(clips, use_ball=True):
     """Shift and stretch dot and ball together, with an inch of wobble."""
     shape = len(clips), 1, 2
     shift = 2 * torch.rand(shape, device=clips.device) - 1
     stretch = 1 + 0.06 * (torch.rand(shape, device=clips.device) - 0.5)
     wobble = 0.08 * torch.randn_like(clips)
-    return clips * stretch.repeat(1, 1, 2) + shift.repeat(1, 1, 2) + wobble
+    moved = clips * stretch.repeat(1, 1, 2) + shift.repeat(1, 1, 2) + wobble
+    if not use_ball:
+        moved[..., 2:] = 0
+    return moved
 
 
 def device():
@@ -155,7 +176,7 @@ def fit(network, inputs, answers, config):
         picks = torch.searchsorted(edges, drawn).to(answers.device)
         clips_now = inputs[picks]
         if config["nudge"]:
-            clips_now = nudge(clips_now)
+            clips_now = nudge(clips_now, config.get("use_ball", True))
         loss = nn.functional.cross_entropy(
             network(clips_now), answers[picks], label_smoothing=0.05
         )
@@ -185,16 +206,26 @@ def run(version=None):
     traded = CLEAN / "traded.json"
     old = set(json.loads(traded.read_text())["games"])
     allowed = [path for path in snapshot["inputs"] if Path(path).stem not in old]
-    list_rules = {**config, "clip_seconds": config["list_clip_seconds"]}
+    list_rules = {
+        **config,
+        "clip_seconds": config["list_clip_seconds"],
+        "use_ball": True,
+    }
+    train_piles = config.get("piles", ["training"])
+    if not train_piles:
+        raise ValueError("No training piles configured")
     opened, whole = [], defaultdict(list)
-    for path, game in piles.games(allowed, "training"):
-        _, players, _ = clips.cut(game, list_rules, rate, config["list_clip_seconds"])
-        for player, count in Counter(players.tolist()).items():
-            whole[player].append(count)
-        moments, players, _ = clips.cut(
-            game, config, rate, config["training_step_seconds"]
-        )
-        opened.append((str(game["date"]), path, moments, players))
+    for pile_name in train_piles:
+        for path, game in piles.games(allowed, pile_name):
+            _, players, _ = clips.cut(
+                game, list_rules, rate, config["list_clip_seconds"]
+            )
+            for player, count in Counter(players.tolist()).items():
+                whole[player].append(count)
+            moments, players, _ = clips.cut(
+                game, config, rate, config["training_step_seconds"]
+            )
+            opened.append((str(game["date"]), path, moments, players))
     listed = rank(whole, config)
     if not listed:
         raise ValueError("No player has enough training games and minutes")
@@ -205,6 +236,8 @@ def run(version=None):
     chosen = labels >= 0
     where = device()
     moments, labels = np.concatenate(found)[chosen], labels[chosen]
+    if config.get("scramble", False):
+        moments = clips.scramble(moments, seed=config["random_start"])
     tables = {
         str(feet): places.count(moments, labels, len(listed), feet)
         for feet in config["square_feet"]
@@ -223,7 +256,12 @@ def run(version=None):
     loss = fit(network, inputs, answers, config)
     seconds = round(time.monotonic() - began, 1)
 
-    folder = Path("runs") / datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    stamp_name = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    folder = Path("runs") / stamp_name
+    suffix = 1
+    while folder.exists():
+        folder = Path("runs") / f"{stamp_name}-{suffix}"
+        suffix += 1
     folder.mkdir(parents=True)
     weights, record = folder / "weights.pt", folder / "run.json"
     stood = folder / "places.npz"

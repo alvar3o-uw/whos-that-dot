@@ -154,6 +154,46 @@ def test_choice_and_cleanup(archive):
     stamp.check(CLEAN, "clean")
 
 
+def test_players(archive):
+    def roster(day, number, position):
+        players = {
+            "7": {"name": "Sam", "position": position},
+            "8": {"name": "Alex", "position": None},
+            "9": {"position": "SF"},
+        }
+        archive.writestr(
+            f"{ROOT}/{day}/{number}/metadata.json", json.dumps({"players": players})
+        )
+
+    game(archive, "2026-01-19", FIRST)
+    roster("2026-01-19", FIRST, "SG")
+    roster("2026-04-01", LAST, "PG")
+    game(archive, "2026-03-21", "0020000002")
+    for day, number, rows in [
+        ("2026-02-01", "0020000003", [row(0, 1)]),
+        ("2026-04-12", "0020000004", None),
+        ("2026-04-13", "0020000005", None),
+        ("2026-04-15", "0040000006", None),
+    ]:
+        game(archive, day, number, rows)
+        roster(day, number, "C")
+
+    clean(archive)
+    path = CLEAN / "players.json"
+    assert path.is_file()
+    assert json.loads(path.read_text()) == {
+        "7": {"name": "Sam", "roles": {"SG": 1, "PG": 1}, "role": "PG"},
+        "8": {"name": "Alex", "roles": {}, "role": None},
+        "9": {"name": "", "roles": {"SF": 2}, "role": "SF"},
+    }
+
+
+def test_players_stamp(archive):
+    game(archive, "2026-01-19", FIRST)
+    clean(archive)
+    assert str(CLEAN / "players.json") in stamp.check(CLEAN, "clean").outputs
+
+
 def test_unusable(archive):
     game(archive, "2026-01-19", FIRST)
     archive.writestr(f"{ROOT}/2026-02-01/0020000002/tracking.jsonl.gz", b"bad")

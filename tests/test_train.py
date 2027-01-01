@@ -222,3 +222,58 @@ def test_refuses_an_unknown_version(cleaned):
     cleaned([("2026-01-19", made_up_game({7: CALM, 9: CIRCLING}))])
     assert "nonsense" in train(1, "nonsense")
     assert not Path("runs").exists()
+
+
+def test_final_versions_train_on_training_and_middle_only(cleaned):
+    g1 = made_up_game({7: CALM, 9: CIRCLING})
+    g2 = made_up_game({7: wander(0, 50), 9: wander(2, 50)})
+    cleaned(
+        [
+            ("2026-01-19", g1),
+            ("2026-01-20", None),
+            ("2026-03-21", g2),
+            ("2026-04-02", None),
+            ("2026-04-15", None, "0040000001"),
+        ],
+        old=["0000000001"],
+    )
+    train(version="final-1")
+    _, rec1 = newest()
+    assert rec1["games"] == ["0000000000", "0000000002"]
+
+    train(version="final-no-ball")
+    train(version="final-scrambled")
+    lists = [
+        json.loads((run / "run.json").read_text())["players"]
+        for run in Path("runs").iterdir()
+    ]
+    assert len(lists) == 3
+    assert lists[0] == lists[1] == lists[2]
+
+
+def test_final_refuses_locked_pile(cleaned):
+    cleaned([("2026-01-19", made_up_game({7: CALM, 9: CIRCLING}))])
+    assert "closed" in train(1, "bad-pile").lower()
+    assert not Path("runs").exists()
+
+
+def test_no_ball_network_ignores_ball_changes(cleaned):
+    import torch
+
+    from whos_that_dot.train import load
+
+    cleaned(
+        [
+            ("2026-01-19", made_up_game({7: CALM, 9: CIRCLING})),
+            ("2026-03-21", made_up_game({7: wander(0, 50), 9: wander(2, 50)})),
+        ]
+    )
+    train(version="final-no-ball")
+    run, _ = newest()
+    network, _ = load(run)
+    sample = torch.zeros(4, 45, 4)
+    sample[..., :2] = torch.randn(4, 45, 2)
+    other = sample.clone()
+    other[..., 2:] = torch.randn(4, 45, 2) * 50
+    with torch.no_grad():
+        assert torch.allclose(network(sample), network(other))

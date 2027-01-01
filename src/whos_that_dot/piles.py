@@ -25,22 +25,28 @@ def pile(number, day, config):
             return name
 
 
-def games(outputs, name):
+def games(outputs, name, *, allow_locked=False):
     """Yield the path and arrays of one pile's games, never opening the others.
 
     outputs are the files `clean` saved. Its report says which pile each game is in.
     """
-    if name in ("last", "playoffs"):
+    if name in ("last", "playoffs") and not allow_locked:
         raise ValueError(f"{name} stays closed until the final scoring")
     if name not in NAMES:
         raise ValueError(f"Unknown pile: {name}")
     paths = {path.name: path for path in map(Path, outputs)}
     saved = json.loads(paths["report.json"].read_text())[name]["saved"]
+    return games_by_ids(outputs, saved)
+
+
+def games_by_ids(outputs, numbers):
+    """Yield the path and arrays for specific saved game IDs in sorted order."""
+    paths = {path.name: path for path in map(Path, outputs)}
 
     def selected():
         import numpy as np
 
-        for number in sorted(saved):
+        for number in sorted(numbers):
             path = paths.get(f"{number}.npz")
             if path:
                 with np.load(path, allow_pickle=False) as file:

@@ -36,6 +36,9 @@ design = "transformer"
 width = 12
 layers = 1
 nudge = false
+piles = ["training"]
+use_ball = true
+scramble = false
 [versions.shorter]
 clip_seconds = 6
 clips_per_score = 15
@@ -45,6 +48,19 @@ every_game = 2
 nudge = true
 [versions.old-design]
 design = "convolution"
+[versions.final-1]
+piles = ["training", "middle"]
+random_start = 1
+[versions.final-no-ball]
+piles = ["training", "middle"]
+random_start = 1
+use_ball = false
+[versions.final-scrambled]
+piles = ["training", "middle"]
+random_start = 1
+scramble = true
+[versions.bad-pile]
+piles = ["training", "last"]
 """
 
 
