@@ -9,10 +9,11 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import torch
 from conftest import cleaned_in, made_up_game, wander
 from test_final import FINAL_SETTINGS
 
-from whos_that_dot import final, season_score, stamp
+from whos_that_dot import final, runs, season_score, stamp
 
 REPO = Path(__file__).parents[1]
 SOURCE = Path("private/tracking_data")
@@ -82,6 +83,19 @@ def clean_season():
     call("clean-season", "--from", "private")
 
 
+def always_guess_9(version):
+    """Fix a network's answer, so no score depends on what this machine learns."""
+    folder = runs.newest(version)
+    place = json.loads((folder / "run.json").read_text())["players"].index(9)
+    path, saved = folder / "weights.pt", folder / "stamp.json"
+    weights = {name: value * 0 for name, value in torch.load(path).items()}
+    weights["scores.1.bias"][place] = 1
+    torch.save(weights, path)
+    record = json.loads(saved.read_text())
+    record["outputs"][str(path)] = stamp.fingerprint(path)
+    saved.write_text(json.dumps(record))
+
+
 @pytest.fixture(scope="module")
 def trained(tmp_path_factory):
     """Version 1 in miniature: five tiny networks and their locked final report."""
@@ -116,6 +130,7 @@ def trained(tmp_path_factory):
         stamp.write(clean, stamp.start("clean", [], raw), sorted(outputs))
         for name in ("1", "2", "3", "no-ball", "scrambled"):
             call("train", "--version", f"final-{name}")
+        always_guess_9("final-scrambled")
         call("score", "--final")
         write_source(CONTROLS[0], pair(300))
         write_source(CONTROLS[1], pair(350))
@@ -155,6 +170,7 @@ def test_still_knows_them(world):
     assert lead["points"] == pytest.approx(
         main["mean"] - report["headline"]["scrambled"]["accuracy"]
     )
+    assert report["headline"]["scrambled"]["accuracy"] == 0.5
     assert lead["low"] > 0
     last = read(Path("runs/final-report.json"))["headline"]
     assert report["last_april"]["mean"] == last["mean"]
