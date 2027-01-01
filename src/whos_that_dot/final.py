@@ -94,11 +94,25 @@ def _collect(game_iter, listed, rules, rate):
     )
 
 
-def _predict(folder, moments, count, per_score, num_players):
-    network, _ = train.load(folder)
+def load_weights(weights_path, rules, rate, num_players):
+    """Load a state_dict safely on CPU into an eval-mode Network."""
+    network = train.Network(rules, rules["clip_seconds"] * rate, num_players)
+    state = torch.load(weights_path, map_location="cpu", weights_only=True)
+    network.load_state_dict(state)
+    network.eval()
+    return network
+
+
+def predict_batches(network, moments, count, per_score, num_players):
+    """Run batched inference and reshape to [player_games, clips, players]."""
     with torch.no_grad():
         parts = [network(part) for part in torch.from_numpy(moments).split(2048)]
     return torch.cat(parts).numpy().reshape(count, per_score, num_players)
+
+
+def _predict(folder, moments, count, per_score, num_players):
+    network, _ = train.load(folder)
+    return predict_batches(network, moments, count, per_score, num_players)
 
 
 def _rival_scores(folder, moments, feet, count, per_score, num_players):
@@ -255,6 +269,220 @@ def _print_summary(report, *, label):
         )
 
 
+def _evaluate_report(
+    predict_version,
+    rival_fn,
+    clean_outputs,
+    cfg,
+    rules,
+    rate,
+    listed,
+    first_players,
+    roles_by_player,
+    traded,
+    *,
+    pile,
+    allow_locked,
+    include_playoffs,
+    freeze_sha=None,
+):
+    """Run all five honesty tests and optional playoffs scoring."""
+    main_versions = list(cfg["versions"])
+    no_ball_version = cfg["no_ball"]
+    scrambled_version = cfg["scrambled"]
+    per_score = rules["clips_per_score"]
+    feet = cfg["square_feet"]
+
+    moments_ball, moments_nb, real_ball, games_ball = _collect(
+        piles.games(clean_outputs, pile, allow_locked=allow_locked),
+        listed,
+        rules,
+        rate,
+    )
+    if moments_ball is None or not (real_ball < first_players).any():
+        raise ValueError(f"No headline player has enough clips in the {pile} pile")
+
+    main_preds = [
+        predict_version(v, moments_ball, len(real_ball), per_score, len(listed))
+        for v in main_versions
+    ]
+    main_hf = [
+        final_eval.headline_and_full(
+            preds, real_ball, games_ball, listed, first_players=first_players
+        )
+        for preds in main_preds
+    ]
+    headline_summary = final_eval.multi_start_summary([h for h, _ in main_hf])
+    whole_summary = final_eval.multi_start_summary([f for _, f in main_hf])
+
+    rival_preds = rival_fn(moments_ball, feet, len(real_ball), per_score, len(listed))
+    rival_h, rival_f = final_eval.headline_and_full(
+        rival_preds, real_ball, games_ball, listed, first_players=first_players
+    )
+    spots_only = {
+        "headline": final_eval.bootstrap_accuracy(rival_h),
+        "whole_list": final_eval.bootstrap_accuracy(rival_f),
+    }
+
+    # Test 1: scrambled movement (main start 1 + scrambled-trained network)
+    scrambled_moments = clips.scramble(moments_ball, seed=42)
+    main_scr_preds = predict_version(
+        main_versions[0], scrambled_moments, len(real_ball), per_score, len(listed)
+    )
+    main_scr_h, main_scr_f = final_eval.headline_and_full(
+        main_scr_preds, real_ball, games_ball, listed, first_players=first_players
+    )
+    scr_net_preds = predict_version(
+        scrambled_version, scrambled_moments, len(real_ball), per_score, len(listed)
+    )
+    scr_net_h, scr_net_f = final_eval.headline_and_full(
+        scr_net_preds, real_ball, games_ball, listed, first_players=first_players
+    )
+    primary_h, primary_f = main_hf[0]
+    scrambled_test = {
+        "main_on_scrambled": {
+            "headline": final_eval.bootstrap_accuracy(main_scr_h),
+            "whole_list": final_eval.bootstrap_accuracy(main_scr_f),
+            "diff_headline": final_eval.bootstrap_diff(main_scr_h, primary_h),
+            "diff_whole_list": final_eval.bootstrap_diff(main_scr_f, primary_f),
+        },
+        "scrambled_net_on_scrambled": {
+            "headline": final_eval.bootstrap_accuracy(scr_net_h),
+            "whole_list": final_eval.bootstrap_accuracy(scr_net_f),
+            "diff_headline": final_eval.bootstrap_diff(scr_net_h, primary_h),
+            "diff_whole_list": final_eval.bootstrap_diff(scr_net_f, primary_f),
+        },
+    }
+
+    # Test 2: changed teams (full list, 3-start average on each player's own old_games vs new-team)
+    old_moments, _, old_real, old_games = _collect(
+        piles.games_by_ids(clean_outputs, traded["games"]),
+        listed,
+        rules,
+        rate,
+    )
+    if old_moments is not None and traded["players"]:
+        old_full_starts = [
+            final_eval.headline_and_full(
+                predict_version(v, old_moments, len(old_real), per_score, len(listed)),
+                old_real,
+                old_games,
+                listed,
+                first_players=first_players,
+            )[1]
+            for v in main_versions
+        ]
+        try:
+            changed_teams_test = final_eval.changed_teams(
+                _average_correct(old_full_starts),
+                _average_correct([f for _, f in main_hf]),
+                traded["players"],
+            )
+        except ValueError as err:
+            changed_teams_test = {"skipped": str(err)}
+    else:
+        changed_teams_test = {"skipped": "no traded player examples"}
+
+    # Test 3: same role only (top-100, primary start)
+    same_role_test = final_eval.same_role_only(
+        main_preds[0],
+        real_ball,
+        games_ball,
+        listed,
+        roles_by_player,
+        first_players=first_players,
+    )
+
+    # Test 4: remove the ball (exact same moments/examples, player-dot rotation only)
+    nb_preds = predict_version(
+        no_ball_version, moments_nb, len(real_ball), per_score, len(listed)
+    )
+    nb_h, nb_f = final_eval.headline_and_full(
+        nb_preds, real_ball, games_ball, listed, first_players=first_players
+    )
+    no_ball_test = {
+        "headline": final_eval.bootstrap_accuracy(nb_h),
+        "whole_list": final_eval.bootstrap_accuracy(nb_f),
+        "diff_headline": final_eval.bootstrap_diff(nb_h, primary_h),
+        "diff_whole_list": final_eval.bootstrap_diff(nb_f, primary_f),
+    }
+
+    # Playoffs (final mode only)
+    playoffs_report = None
+    if include_playoffs:
+        po_moments, _, po_real, po_games = _collect(
+            piles.games(clean_outputs, "playoffs", allow_locked=True),
+            listed,
+            rules,
+            rate,
+        )
+        if po_moments is not None and (po_real < first_players).any():
+            po_hf = [
+                final_eval.headline_and_full(
+                    predict_version(
+                        v, po_moments, len(po_real), per_score, len(listed)
+                    ),
+                    po_real,
+                    po_games,
+                    listed,
+                    first_players=first_players,
+                )
+                for v in main_versions
+            ]
+            po_rival = rival_fn(po_moments, feet, len(po_real), per_score, len(listed))
+            po_rh, po_rf = final_eval.headline_and_full(
+                po_rival, po_real, po_games, listed, first_players=first_players
+            )
+            playoffs_report = {
+                "headline": final_eval.multi_start_summary([h for h, _ in po_hf]),
+                "whole_list": final_eval.multi_start_summary([f for _, f in po_hf]),
+                "spots_only": {
+                    "headline": final_eval.bootstrap_accuracy(po_rh),
+                    "whole_list": final_eval.bootstrap_accuracy(po_rf),
+                },
+            }
+
+    first_guesses = score.named(main_preds[0][:, :, :first_players], listed)
+    all_guesses = score.named(main_preds[0], listed)
+    report = {
+        "pile": pile,
+        "seconds": per_score * rules["clip_seconds"],
+        "headline_players": first_players,
+        "total_players": len(listed),
+        "square_feet": feet,
+        "versions": {
+            "main": main_versions,
+            "no_ball": no_ball_version,
+            "scrambled": scrambled_version,
+            "gif": cfg["gif_version"],
+        },
+        "headline": headline_summary,
+        "whole_list": whole_summary,
+        "spots_only": spots_only,
+        "tests": {
+            "scrambled": scrambled_test,
+            "changed_teams": changed_teams_test,
+            "same_role": same_role_test,
+            "no_ball": no_ball_test,
+        },
+        "playoffs": playoffs_report,
+        "primary_guesses": [
+            {
+                "game": game_id,
+                "player": listed[place],
+                "first": first if place < first_players else None,
+                "all": of_all,
+            }
+            for game_id, place, first, of_all in zip(
+                games_ball, real_ball.tolist(), first_guesses, all_guesses, strict=True
+            )
+        ],
+    }
+    if freeze_sha is not None:
+        report["freeze_sha256"] = freeze_sha
+    return report
+
+
 def run(rehearse=False):
     section = "rehearse" if rehearse else "final"
     cfg = stamp.settings(section)
@@ -341,205 +569,22 @@ def run(rehearse=False):
         freeze_sha = stamp.fingerprint(FREEZE_PATH)
 
     pile = "middle" if rehearse else "last"
-    allow_locked = not rehearse
-    moments_ball, moments_nb, real_ball, games_ball = _collect(
-        piles.games(clean_parent.outputs, pile, allow_locked=allow_locked),
-        listed,
+    report = _evaluate_report(
+        lambda v, m, c, p, n: _predict(found[v][0], m, c, p, n),
+        lambda m, f, c, p, n: _rival_scores(first_folder, m, f, c, p, n),
+        clean_parent.outputs,
+        cfg,
         rules,
         rate,
-    )
-    if moments_ball is None or not (real_ball < first_players).any():
-        raise ValueError(f"No headline player has enough clips in the {pile} pile")
-
-    main_preds = [
-        _predict(found[v][0], moments_ball, len(real_ball), per_score, len(listed))
-        for v in main_versions
-    ]
-    main_hf = [
-        final_eval.headline_and_full(
-            preds, real_ball, games_ball, listed, first_players=first_players
-        )
-        for preds in main_preds
-    ]
-    headline_summary = final_eval.multi_start_summary([h for h, _ in main_hf])
-    whole_summary = final_eval.multi_start_summary([f for _, f in main_hf])
-
-    rival_preds = _rival_scores(
-        first_folder, moments_ball, feet, len(real_ball), per_score, len(listed)
-    )
-    rival_h, rival_f = final_eval.headline_and_full(
-        rival_preds, real_ball, games_ball, listed, first_players=first_players
-    )
-    spots_only = {
-        "headline": final_eval.bootstrap_accuracy(rival_h),
-        "whole_list": final_eval.bootstrap_accuracy(rival_f),
-    }
-
-    # Test 1: scrambled movement (main start 1 + scrambled-trained network)
-    scrambled_moments = clips.scramble(moments_ball, seed=42)
-    main_scr_preds = _predict(
-        first_folder, scrambled_moments, len(real_ball), per_score, len(listed)
-    )
-    main_scr_h, main_scr_f = final_eval.headline_and_full(
-        main_scr_preds, real_ball, games_ball, listed, first_players=first_players
-    )
-    scr_net_preds = _predict(
-        found[scrambled_version][0],
-        scrambled_moments,
-        len(real_ball),
-        per_score,
-        len(listed),
-    )
-    scr_net_h, scr_net_f = final_eval.headline_and_full(
-        scr_net_preds, real_ball, games_ball, listed, first_players=first_players
-    )
-    primary_h, primary_f = main_hf[0]
-    scrambled_test = {
-        "main_on_scrambled": {
-            "headline": final_eval.bootstrap_accuracy(main_scr_h),
-            "whole_list": final_eval.bootstrap_accuracy(main_scr_f),
-            "diff_headline": final_eval.bootstrap_diff(main_scr_h, primary_h),
-            "diff_whole_list": final_eval.bootstrap_diff(main_scr_f, primary_f),
-        },
-        "scrambled_net_on_scrambled": {
-            "headline": final_eval.bootstrap_accuracy(scr_net_h),
-            "whole_list": final_eval.bootstrap_accuracy(scr_net_f),
-            "diff_headline": final_eval.bootstrap_diff(scr_net_h, primary_h),
-            "diff_whole_list": final_eval.bootstrap_diff(scr_net_f, primary_f),
-        },
-    }
-
-    # Test 2: changed teams (full list, 3-start average on each player's own old_games vs new-team)
-    old_moments, _, old_real, old_games = _collect(
-        piles.games_by_ids(clean_parent.outputs, traded["games"]),
         listed,
-        rules,
-        rate,
-    )
-    if old_moments is not None and traded["players"]:
-        old_full_starts = [
-            final_eval.headline_and_full(
-                _predict(
-                    found[v][0], old_moments, len(old_real), per_score, len(listed)
-                ),
-                old_real,
-                old_games,
-                listed,
-                first_players=first_players,
-            )[1]
-            for v in main_versions
-        ]
-        try:
-            changed_teams_test = final_eval.changed_teams(
-                _average_correct(old_full_starts),
-                _average_correct([f for _, f in main_hf]),
-                traded["players"],
-            )
-        except ValueError as err:
-            changed_teams_test = {"skipped": str(err)}
-    else:
-        changed_teams_test = {"skipped": "no traded player examples"}
-
-    # Test 3: same role only (top-100, primary start)
-    same_role_test = final_eval.same_role_only(
-        main_preds[0],
-        real_ball,
-        games_ball,
-        listed,
+        first_players,
         roles_by_player,
-        first_players=first_players,
+        traded,
+        pile=pile,
+        allow_locked=not rehearse,
+        include_playoffs=not rehearse,
+        freeze_sha=freeze_sha,
     )
-
-    # Test 4: remove the ball (exact same moments/examples, player-dot rotation only)
-    nb_preds = _predict(
-        found[no_ball_version][0], moments_nb, len(real_ball), per_score, len(listed)
-    )
-    nb_h, nb_f = final_eval.headline_and_full(
-        nb_preds, real_ball, games_ball, listed, first_players=first_players
-    )
-    no_ball_test = {
-        "headline": final_eval.bootstrap_accuracy(nb_h),
-        "whole_list": final_eval.bootstrap_accuracy(nb_f),
-        "diff_headline": final_eval.bootstrap_diff(nb_h, primary_h),
-        "diff_whole_list": final_eval.bootstrap_diff(nb_f, primary_f),
-    }
-
-    # Playoffs (final mode only)
-    playoffs_report = None
-    if not rehearse:
-        po_moments, _, po_real, po_games = _collect(
-            piles.games(clean_parent.outputs, "playoffs", allow_locked=True),
-            listed,
-            rules,
-            rate,
-        )
-        if po_moments is not None and (po_real < first_players).any():
-            po_hf = [
-                final_eval.headline_and_full(
-                    _predict(
-                        found[v][0], po_moments, len(po_real), per_score, len(listed)
-                    ),
-                    po_real,
-                    po_games,
-                    listed,
-                    first_players=first_players,
-                )
-                for v in main_versions
-            ]
-            po_rival = _rival_scores(
-                first_folder, po_moments, feet, len(po_real), per_score, len(listed)
-            )
-            po_rh, po_rf = final_eval.headline_and_full(
-                po_rival, po_real, po_games, listed, first_players=first_players
-            )
-            playoffs_report = {
-                "headline": final_eval.multi_start_summary([h for h, _ in po_hf]),
-                "whole_list": final_eval.multi_start_summary([f for _, f in po_hf]),
-                "spots_only": {
-                    "headline": final_eval.bootstrap_accuracy(po_rh),
-                    "whole_list": final_eval.bootstrap_accuracy(po_rf),
-                },
-            }
-
-    first_guesses = score.named(main_preds[0][:, :, :first_players], listed)
-    all_guesses = score.named(main_preds[0], listed)
-    report = {
-        "pile": pile,
-        "seconds": per_score * rules["clip_seconds"],
-        "headline_players": first_players,
-        "total_players": len(listed),
-        "square_feet": feet,
-        "versions": {
-            "main": main_versions,
-            "no_ball": no_ball_version,
-            "scrambled": scrambled_version,
-            "gif": cfg["gif_version"],
-        },
-        "headline": headline_summary,
-        "whole_list": whole_summary,
-        "spots_only": spots_only,
-        "tests": {
-            "scrambled": scrambled_test,
-            "changed_teams": changed_teams_test,
-            "same_role": same_role_test,
-            "no_ball": no_ball_test,
-        },
-        "playoffs": playoffs_report,
-        "primary_guesses": [
-            {
-                "game": game_id,
-                "player": listed[place],
-                "first": first if place < first_players else None,
-                "all": of_all,
-            }
-            for game_id, place, first, of_all in zip(
-                games_ball, real_ball.tolist(), first_guesses, all_guesses, strict=True
-            )
-        ],
-    }
-    if freeze_sha is not None:
-        report["freeze_sha256"] = freeze_sha
-
     target = REHEARSAL_REPORT_PATH if rehearse else FINAL_REPORT_PATH
     _write_json(target, report)
     _print_summary(report, label="Rehearsal" if rehearse else "Final")

@@ -30,9 +30,15 @@ def main() -> None:
         action="store_true",
         help="Freeze rules and score the locked last and playoff piles once",
     )
+    score_mode.add_argument(
+        "--from-release",
+        help="Verify and score downloaded Release weights against cleaned data",
+    )
     score.set_defaults(
         run=lambda: (
-            run_with_pytorch("final", args.rehearse)
+            run_with_pytorch("release", args.from_release)
+            if args.from_release
+            else run_with_pytorch("final", args.rehearse)
             if args.rehearse or args.final
             else run_with_pytorch("score", args.version)
         )
@@ -40,6 +46,29 @@ def main() -> None:
     commands.add_parser(
         "compare", help="Compare the scored versions and pick one"
     ).set_defaults(run=compare.run)
+    gif_cmd = commands.add_parser(
+        "gif", help="Render an outcome-blind demo GIF of one real play"
+    )
+    gif_cmd.add_argument(
+        "--out",
+        default="assets/demo.gif",
+        help="Output path for the animated GIF (default: assets/demo.gif)",
+    )
+    gif_cmd.add_argument(
+        "--from-release",
+        help="Load weights and metadata from a downloaded Release folder",
+    )
+    gif_cmd.add_argument(
+        "--game-index",
+        type=int,
+        default=0,
+        help="0-based index into locked last-pile games sorted by (date, game_id)",
+    )
+    gif_cmd.set_defaults(
+        run=lambda: run_with_pytorch(
+            "gif", args.out, args.from_release, args.game_index
+        )
+    )
     args = parser.parse_args()
     if not hasattr(args, "run"):
         parser.print_help()
