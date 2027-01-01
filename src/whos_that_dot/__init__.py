@@ -48,6 +48,15 @@ def main() -> None:
             else run_with_pytorch("score", args.version)
         )
     )
+    season_cmd = commands.add_parser(
+        "score-season", help="Score version 1's networks on 2026-27 games, once"
+    )
+    season_cmd.add_argument(
+        "--check",
+        action="store_true",
+        help="First score last April's games as read from the new files",
+    )
+    season_cmd.set_defaults(run=lambda: run_with_pytorch("season_score", args.check))
     commands.add_parser(
         "compare", help="Compare the scored versions and pick one"
     ).set_defaults(run=compare.run)

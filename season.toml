@@ -1,2 +1,6 @@
 [season]
 last_day = 2026-12-30
+
+[check] # What last April's games must reach, read from the new files
+largest_gap = 0.01 # From version 1's main score
+smallest_share = 0.99 # Of version 1's player-games

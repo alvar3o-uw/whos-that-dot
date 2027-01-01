@@ -88,6 +88,10 @@ def wander(radius, shift=0, moments=600):
 
 @pytest.fixture
 def cleaned(tmp_path, monkeypatch):
+    return cleaned_in(tmp_path, monkeypatch)
+
+
+def cleaned_in(tmp_path, monkeypatch):
     """Save made-up games as `clean` would leave them, in an empty folder."""
     monkeypatch.chdir(tmp_path)
     Path("settings.toml").write_text(SETTINGS)

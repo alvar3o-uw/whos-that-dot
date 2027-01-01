@@ -245,7 +245,6 @@ def run(folder):
             Path(__file__),
             Path(clean.__file__),
             Path(stamp.__file__),
-            Path(__file__).with_name("__init__.py"),
         )
     }
     for output in (SEASON, CHECK):
