@@ -12,7 +12,7 @@ import pytest
 from conftest import cleaned_in, made_up_game, wander
 from test_final import FINAL_SETTINGS
 
-from whos_that_dot import stamp
+from whos_that_dot import final, season_score, stamp
 
 REPO = Path(__file__).parents[1]
 SOURCE = Path("private/tracking_data")
@@ -196,6 +196,15 @@ def test_an_unproven_lead_is_a_no(world):
     assert lead["low"] <= 0 < lead["points"]
 
 
+def test_the_verdict_comes_from_the_first_players_only(world):
+    """A list of one is always guessed right, so only the whole list has a lead."""
+    version_1 = season_score._version_1() | {"first": 1}
+    report = season_score._evaluate(version_1)
+    assert report["whole_list"]["lead"]["low"] > 0
+    assert report["headline"]["lead"]["points"] == 0
+    assert report["still_knows"] is False
+
+
 def test_refuses_without_a_check(world):
     assert "score-season --check" in call("score-season", status=1)
     assert not REPORT.exists()
@@ -241,6 +250,21 @@ CHANGES = {
     "a cleaned game": lambda path: append(Path("data/season-2026-27/0022600101.npz")),
     "code": change_code,
 }
+
+
+def test_a_saved_report_runs_no_network(world, monkeypatch, capsys):
+    def no_network(*args, **kwargs):
+        raise AssertionError("A network ran")
+
+    call("score-season", "--check")
+    with monkeypatch.context() as patch:
+        patch.setattr(final, "_predict", no_network)
+        with pytest.raises(AssertionError, match="A network ran"):
+            season_score.run()
+    call("score-season")
+    monkeypatch.setattr(final, "_predict", no_network)
+    season_score.run()
+    assert "saved report" in capsys.readouterr().out
 
 
 def test_scores_once_then_prints_the_saved_report(world):

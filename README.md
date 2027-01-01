@@ -80,7 +80,7 @@ Does the network still know these players the next season? The same three networ
 
 Brackets show 95% ranges. Two more looks at the first 100 players, neither used for the verdict:
 
-- **Players on a new team are harder to name:** 48.1% (43.5% – 52.8%, 310 player-games) against 66.4% (64.6% – 68.2%, 2,227) for players on the same team.
+- **Games with a new team are harder:** 48.1% (43.5% – 52.8%, 310 player-games) when the player's team isn't the one he last played for in 2025–26, against 66.4% (64.6% – 68.2%, 2,227) when it is. This is counted game by game, so a player traded this season can be in both.
 - **No steady slide:** 64.9% in October, 63.9% in November, 64.2% in December.
 
 <details>
